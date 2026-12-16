@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { getUserPlanAndUsage, checkQrCreationAllowance } from "@/lib/permissions";
 import { restoreUserQRCode, QRCodeNotFoundError } from "@/lib/qr-service";
 
 export async function POST(req: NextRequest) {
@@ -15,6 +16,24 @@ export async function POST(req: NextRequest) {
     });
 
     if (!qr) return NextResponse.json({ error: "QR Code não encontrado" }, { status: 404 });
+
+    // No plano FREE, as vagas são ativas; restaurar exige vaga ativa disponível
+    const userContext = await getUserPlanAndUsage(session.id);
+    if (userContext && userContext.role !== "ADMIN" && userContext.plan?.name === "FREE") {
+      const slotCheck = checkQrCreationAllowance(userContext, qr.isDynamic);
+      if (!slotCheck.allowed) {
+        return NextResponse.json(
+          {
+            error: slotCheck.reason,
+            code: slotCheck.code,
+            requiredPlan: slotCheck.requiredPlan,
+            limit: slotCheck.limit,
+            current: slotCheck.current,
+          },
+          { status: 403 }
+        );
+      }
+    }
 
     const restored = await restoreUserQRCode({
       qrId: id,

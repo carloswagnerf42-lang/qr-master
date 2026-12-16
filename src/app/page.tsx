@@ -31,6 +31,8 @@ import {
 import { PricingAndFaq } from "@/components/landing/PricingAndFaq";
 import { LandingHeader } from "@/components/landing/LandingHeader";
 import { HeroDemo } from "@/components/landing/HeroDemo";
+import { HeroCtaLink } from "@/components/landing/HeroCtaLink";
+import { PwaInstallSection } from "@/components/pwa/PwaInstallSection";
 import { BrandLogo } from "@/components/brand/BrandLogo";
 
 export const dynamic = "force-dynamic";
@@ -75,7 +77,7 @@ export default async function HomePage() {
             "name": "Plano FREE",
             "price": "0",
             "priceCurrency": "BRL",
-            "description": "Até 5 QR Codes estáticos por ciclo com exportação em PNG.",
+            "description": "1 QR Code dinâmico gratuito com destino editável + 5 QR Codes estáticos, scans ilimitados e analytics básico.",
           },
           {
             "@type": "Offer",
@@ -83,7 +85,7 @@ export default async function HomePage() {
             "price": "19.90",
             "priceCurrency": "BRL",
             "description":
-              "15 QR Codes por ciclo (dinâmicos ou estáticos), edição de destino, analytics, alta resolução (SVG e PNG) e logotipo central.",
+              "Até 15 novos QR Codes por mês (dinâmicos ou estáticos), scans ilimitados, analytics completo, Campanhas, logotipo e exportação PNG, SVG e PDF.",
           },
           {
             "@type": "Offer",
@@ -91,7 +93,7 @@ export default async function HomePage() {
             "price": "29.90",
             "priceCurrency": "BRL",
             "description":
-              "QR Codes ilimitados por ciclo, todas as funcionalidades do plano PRO, edição de destino e exportação em alta resolução.",
+              "Criação ilimitada de QR Codes, scans ilimitados, tudo do plano PRO, exportação em lote e suporte prioritário.",
           },
         ],
       },
@@ -99,7 +101,7 @@ export default async function HomePage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-blue-600 selection:text-white">
+    <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-blue-600 selection:text-white overflow-x-hidden">
       {/* Schema.org Structured Data */}
       <script
         type="application/ld+json"
@@ -134,25 +136,31 @@ export default async function HomePage() {
           </p>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
-            <Link
-              href="/register"
-              className="w-full sm:w-auto px-8 py-4 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold text-sm shadow-xl shadow-blue-600/25 flex items-center justify-center gap-2 transition-all hover:scale-105 active:scale-95"
+            <HeroCtaLink
+              href="/register?plan=FREE"
+              ctaLabel="Começar grátis"
+              className="w-full sm:w-auto px-8 py-4 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold text-sm shadow-xl shadow-blue-600/25 flex items-center justify-center gap-2 transition-all hover:scale-105 active:scale-95 min-h-[48px]"
             >
               <span>Começar grátis</span>
               <ArrowRight className="w-4 h-4" />
-            </Link>
+            </HeroCtaLink>
 
             <a
               href="#pricing"
-              className="w-full sm:w-auto px-8 py-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-200 font-semibold text-sm border border-slate-800 transition-colors flex items-center justify-center"
+              className="w-full sm:w-auto px-8 py-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-200 font-semibold text-sm border border-slate-800 transition-colors flex items-center justify-center min-h-[48px]"
             >
-              Ver planos
+              Ver planos pagos
             </a>
           </div>
 
-          <p className="text-xs font-medium text-slate-400 pt-1">
-            Sem cartão • Até 5 QR Codes no plano FREE
-          </p>
+          <div className="space-y-1 pt-1">
+            <p className="text-xs sm:text-sm font-semibold text-cyan-300">
+              Comece grátis, sem cartão • 1 QR dinâmico + 5 estáticos • Scans ilimitados
+            </p>
+            <p className="text-xs text-slate-400">
+              Precisa de mais dinâmicos, logotipo central ou exportação SVG/PDF? Planos pagos a partir de R$ 19,90/mês.
+            </p>
+          </div>
 
           {/* Interactive Product Showcase Demo */}
           <div className="pt-8 sm:pt-10">
@@ -251,13 +259,13 @@ export default async function HomePage() {
                 <div className="w-10 h-10 rounded-xl bg-cyan-500/10 text-cyan-400 flex items-center justify-center">
                   <Layers className="w-5 h-5" />
                 </div>
-                <span className="text-[10px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-400">
-                  Exclusivo BUSINESS
+                <span className="text-[10px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300">
+                  PRO & BUSINESS
                 </span>
               </div>
               <h3 className="font-bold text-base text-white">Módulo de Campanhas</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Crie QR Codes sem limites mensais e organize seus códigos em campanhas estruturadas com agendamento de datas.
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Organize seus códigos em campanhas estruturadas com agendamento de datas e acompanhamento consolidado (planos PRO e BUSINESS).
               </p>
             </div>
 
@@ -267,8 +275,8 @@ export default async function HomePage() {
                 <CheckCircle2 className="w-5 h-5" />
               </div>
               <h3 className="font-bold text-base text-white">Criação Imediata</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Comece agora mesmo sem burocracia. Até 5 QR Codes no plano FREE, sem necessidade de cadastrar cartão de crédito.
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Comece agora sem cartão de crédito: 1 QR dinâmico gratuito + 5 QR Codes estáticos ativos com scans ilimitados no plano FREE.
               </p>
             </div>
           </div>
@@ -410,7 +418,7 @@ export default async function HomePage() {
 
             {/* Card 2: Dispositivos */}
             <div className="p-5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-3">
-              <div className="text-xs font-bold text-slate-400">Dispositivos mais usados</div>
+              <div className="text-xs font-bold text-slate-300">Dispositivos mais usados</div>
               <div className="space-y-2">
                 <div>
                   <div className="flex justify-between text-xs font-medium text-slate-300 mb-1">
@@ -428,6 +436,15 @@ export default async function HomePage() {
                   </div>
                   <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
                     <div className="h-full bg-blue-400 rounded-full w-[15%]" />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-xs font-medium text-slate-300 mb-1">
+                    <span>Tablet / Outros</span>
+                    <span className="font-bold text-indigo-400">3%</span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div className="h-full bg-indigo-400 rounded-full w-[3%]" />
                   </div>
                 </div>
               </div>
@@ -672,7 +689,12 @@ export default async function HomePage() {
       <PricingAndFaq />
 
       {/* ================================================================ */}
-      {/* 8. SEÇÃO DE CONFIANÇA E SEGURANÇA                                */}
+      {/* 8. PWA — INSTALE NO CELULAR (#pwa)                               */}
+      {/* ================================================================ */}
+      <PwaInstallSection />
+
+      {/* ================================================================ */}
+      {/* 9. SEÇÃO DE CONFIANÇA E SEGURANÇA                                */}
       {/* ================================================================ */}
       <section className="py-20 px-4 sm:px-6 border-t border-slate-800/80 bg-slate-950">
         <div className="max-w-5xl mx-auto space-y-12">
@@ -723,74 +745,80 @@ export default async function HomePage() {
       </section>
 
       {/* ================================================================ */}
-      {/* 9. CTA FINAL DE CONVERSÃO                                        */}
+      {/* 10. CTA FINAL DE CONVERSÃO (ÚNICO)                               */}
       {/* ================================================================ */}
-      <section className="py-20 px-4 sm:px-6 border-t border-slate-800/80 bg-gradient-to-b from-slate-950 to-blue-950/20">
+      <section className="py-16 sm:py-20 px-4 sm:px-6 border-t border-slate-800/80 bg-gradient-to-b from-slate-950 to-blue-950/20">
         <div className="max-w-4xl mx-auto text-center space-y-6">
-          <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+          <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
             Seu próximo QR Code começa aqui.
           </h2>
           <p className="text-sm sm:text-base text-slate-300 max-w-xl mx-auto leading-relaxed">
-            Crie sua conta gratuita em menos de 1 minuto e comece a gerar conexões reais com o seu público.
+            Crie sua conta grátis em menos de 1 minuto com 1 QR dinâmico e 5 estáticos com scans ilimitados.
           </p>
 
           <div className="pt-2">
-            <Link
-              href="/register"
-              className="inline-flex items-center gap-2 px-8 py-4 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold text-sm shadow-xl shadow-blue-600/30 transition-all hover:scale-105 active:scale-95"
+            <HeroCtaLink
+              href="/register?plan=FREE"
+              ctaLabel="Criar conta grátis (CTA final)"
+              className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold text-sm shadow-xl shadow-blue-600/30 transition-all hover:scale-105 active:scale-95 min-h-[48px]"
             >
               <span>Criar conta grátis</span>
               <ArrowRight className="w-4 h-4" />
-            </Link>
+            </HeroCtaLink>
           </div>
 
-          <p className="text-xs text-slate-400 pt-1">
-            Plano FREE disponível • Sem necessidade de cartão de crédito
+          <p className="text-xs text-slate-300 pt-1">
+            Plano FREE com 1 QR dinâmico + 5 estáticos • Sem necessidade de cartão de crédito
           </p>
         </div>
       </section>
 
       {/* ================================================================ */}
-      {/* 10. FOOTER COMPLETO                                              */}
+      {/* 11. FOOTER COMPLETO COM DADOS LEGAIS                             */}
       {/* ================================================================ */}
       <footer className="border-t border-slate-800/80 bg-slate-950 py-12 px-4 sm:px-6">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-8 pb-12 border-b border-slate-800/60">
+        <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-8 pb-10 border-b border-slate-800/60">
           {/* Brand & Slogan */}
           <div className="lg:col-span-2 space-y-4">
             <Link href="/" aria-label="QR MASTER — Início">
               <BrandLogo variant="horizontal" theme="dark" size="md" />
             </Link>
-            <p className="text-xs text-slate-400 max-w-sm leading-relaxed">
-              Plataforma profissional de QR Codes estáticos e dinâmicos para conectar o mundo físico ao digital com inteligência e métricas de acesso.
+            <p className="text-xs text-slate-300 max-w-sm leading-relaxed">
+              Plataforma profissional de QR Codes estáticos e dinâmicos para conectar o mundo físico ao digital com métricas de acesso e controle total.
             </p>
-            <p className="text-xs font-semibold text-slate-500">
-              QR MASTER é uma marca da Master Digital. Todos os direitos reservados.
+            <p className="text-xs font-semibold text-slate-300 leading-relaxed">
+              QR MASTER é uma marca de Carlos Wagner Ferreira, CNPJ 51.876.968/0001-17.
             </p>
           </div>
 
           {/* Coluna 1: Produto */}
           <div className="space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
               Produto
             </h4>
-            <ul className="space-y-2 text-xs text-slate-400">
+            <ul className="space-y-2 text-xs text-slate-300">
               <li>
-                <a href="#features" className="hover:text-cyan-400 transition-colors">
+                <a href="#features" className="hover:text-cyan-400 transition-colors inline-block py-1">
                   Recursos
                 </a>
               </li>
               <li>
-                <a href="#how-it-works" className="hover:text-cyan-400 transition-colors">
+                <a href="#how-it-works" className="hover:text-cyan-400 transition-colors inline-block py-1">
                   Como Funciona
                 </a>
               </li>
               <li>
-                <a href="#pricing" className="hover:text-cyan-400 transition-colors">
+                <a href="#pricing" className="hover:text-cyan-400 transition-colors inline-block py-1">
                   Planos e Preços
                 </a>
               </li>
               <li>
-                <a href="#faq" className="hover:text-cyan-400 transition-colors">
+                <a href="#pwa" className="hover:text-cyan-400 transition-colors inline-block py-1">
+                  Instalar no Celular
+                </a>
+              </li>
+              <li>
+                <a href="#faq" className="hover:text-cyan-400 transition-colors inline-block py-1">
                   Perguntas Frequentes
                 </a>
               </li>
@@ -799,67 +827,90 @@ export default async function HomePage() {
 
           {/* Coluna 2: Conta */}
           <div className="space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
               Conta
             </h4>
-            <ul className="space-y-2 text-xs text-slate-400">
+            <ul className="space-y-2 text-xs text-slate-300">
               <li>
-                <Link href="/login" className="hover:text-cyan-400 transition-colors">
+                <Link href="/login" className="hover:text-cyan-400 transition-colors inline-block py-1">
                   Fazer Login
                 </Link>
               </li>
               <li>
-                <Link href="/register" className="hover:text-cyan-400 transition-colors">
+                <Link href="/register?plan=FREE" className="hover:text-cyan-400 transition-colors inline-block py-1">
                   Criar Conta Grátis
                 </Link>
               </li>
               <li>
-                <a href="#pricing" className="hover:text-cyan-400 transition-colors">
-                  Atualizar para PRO
-                </a>
+                <Link href="/register?plan=PRO&cycle=month" className="hover:text-cyan-400 transition-colors inline-block py-1">
+                  Assinar Plano PRO
+                </Link>
+              </li>
+              <li>
+                <Link href="/register?plan=BUSINESS&cycle=month" className="hover:text-cyan-400 transition-colors inline-block py-1">
+                  Assinar Plano BUSINESS
+                </Link>
               </li>
             </ul>
           </div>
 
           {/* Coluna 3: Suporte & Legal */}
           <div className="space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-200">
               Suporte & Legal
             </h4>
-            <ul className="space-y-2 text-xs text-slate-400">
+            <ul className="space-y-2 text-xs text-slate-300">
+              <li>
+                <a
+                  href="mailto:qrmasterdigital@gmail.com"
+                  className="hover:text-cyan-400 transition-colors inline-block py-1 break-all"
+                >
+                  qrmasterdigital@gmail.com
+                </a>
+              </li>
               <li>
                 <a
                   href="https://wa.me/5531985029353?text=Ol%C3%A1!%20Gostaria%20de%20falar%20com%20o%20QR%20MASTER."
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label="Falar com o QR MASTER pelo WhatsApp"
-                  className="hover:text-emerald-400 inline-flex items-center gap-1.5 transition-colors"
+                  className="hover:text-emerald-400 inline-flex items-center gap-1.5 transition-colors py-1"
                 >
-                  <MessageCircle className="w-3.5 h-3.5 text-emerald-500" />
-                  <span>Central WhatsApp</span>
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>WhatsApp</span>
                 </a>
               </li>
               <li>
-                <Link href="/terms" className="hover:text-cyan-400 transition-colors">
+                <a
+                  href="https://instagram.com/qrmasterdigital"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-cyan-400 transition-colors inline-block py-1"
+                >
+                  Instagram @qrmasterdigital
+                </a>
+              </li>
+              <li>
+                <Link href="/terms" className="hover:text-cyan-400 transition-colors inline-block py-1">
                   Termos de Uso
                 </Link>
               </li>
               <li>
-                <Link href="/privacy" className="hover:text-cyan-400 transition-colors">
+                <Link href="/privacy" className="hover:text-cyan-400 transition-colors inline-block py-1">
                   Política de Privacidade
                 </Link>
               </li>
               <li>
-                <CookiePreferencesButton className="hover:text-cyan-400 transition-colors text-left" />
+                <CookiePreferencesButton className="hover:text-cyan-400 transition-colors text-left py-1" />
               </li>
             </ul>
           </div>
         </div>
 
-        <div className="max-w-7xl mx-auto pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <p>© {new Date().getFullYear()} QR MASTER • Master Digital. Operação no Brasil.</p>
-          <p className="text-[11px] text-slate-500">
-            Pagamentos protegidos via Mercado Pago • Privacidade por design sem armazenamento de IP original.
+        <div className="max-w-7xl mx-auto pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-300 text-center sm:text-left">
+          <p>© 2026 QR MASTER • qrmasterdigital.com</p>
+          <p className="text-[11px] text-slate-300">
+            Suporte: qrmasterdigital@gmail.com • WhatsApp • Instagram @qrmasterdigital
           </p>
         </div>
       </footer>

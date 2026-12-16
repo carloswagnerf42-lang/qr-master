@@ -46,6 +46,8 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    const isBasicFree = userContext.role !== "ADMIN" && userContext.plan?.name === "FREE";
+
     const { searchParams } = new URL(req.url);
     const period = searchParams.get("period") || "30d"; // today, 7d, 30d, 90d, 12m
     const qrCodeId = searchParams.get("qrCodeId");
@@ -111,7 +113,7 @@ export async function GET(req: NextRequest) {
 
     const qrIds = userQrs.map((q) => q.id);
 
-    // Consulta de scans do período atual e contagem do período anterior
+    // Consulta de scans do período atual (no FREE básico, não consulta período anterior nem telemetria detalhada)
     const [scans, previousScansCount] = await Promise.all([
       qrIds.length > 0
         ? prisma.qRCodeScan.findMany({
@@ -119,10 +121,13 @@ export async function GET(req: NextRequest) {
               qrCodeId: { in: qrIds },
               timestamp: { gte: startDate, lte: now },
             },
+            select: isBasicFree
+              ? { timestamp: true }
+              : { timestamp: true, device: true, os: true, browser: true },
             orderBy: { timestamp: "asc" },
           })
         : Promise.resolve([]),
-      qrIds.length > 0
+      !isBasicFree && qrIds.length > 0
         ? prisma.qRCodeScan.count({
             where: {
               qrCodeId: { in: qrIds },
@@ -131,6 +136,32 @@ export async function GET(req: NextRequest) {
           })
         : Promise.resolve(0),
     ]);
+
+    // Mapa de calor de horários (00h às 23h) no fuso local (compartilhado entre FREE básico e PRO/BUSINESS)
+    const hourlyDistribution = Array.from({ length: 24 }, (_, i) => ({
+      hour: `${i.toString().padStart(2, "0")}h`,
+      scans: 0,
+    }));
+    scans.forEach((s) => {
+      const h = getLocalHour(new Date(s.timestamp));
+      if (h >= 0 && h < 24) {
+        hourlyDistribution[h].scans += 1;
+      }
+    });
+
+    const totalScans = scans.length;
+
+    // Filtragem estrita no servidor para o plano FREE:
+    // Devolve SOMENTE total de scans e distribuição por horário.
+    if (isBasicFree) {
+      return NextResponse.json({
+        tier: "basic",
+        metrics: {
+          totalScans,
+        },
+        hourlyDistribution,
+      });
+    }
 
     // 1. Agrupamento cronológico (Timeline) com garantia de reconciliação total
     const timelineMap = new Map<string, number>();
@@ -176,7 +207,6 @@ export async function GET(req: NextRequest) {
     }));
 
     // 2. Métricas do período atual
-    const totalScans = scans.length;
     const dailyAverage = Number((totalScans / (daysCount || 1)).toFixed(1));
 
     let maxDayScans = 0;
@@ -229,9 +259,11 @@ export async function GET(req: NextRequest) {
       growthLabel = "Sem variação (0 acessos)";
     }
 
+    const fullScans = scans as Array<{ timestamp: Date; device?: string; os?: string; browser?: string }>;
+
     // 4. Distribuição por Dispositivo (Telemetria Real)
     const deviceCounts: Record<string, number> = {};
-    scans.forEach((s) => {
+    fullScans.forEach((s) => {
       const dev = s.device || "Outro";
       deviceCounts[dev] = (deviceCounts[dev] || 0) + 1;
     });
@@ -239,7 +271,7 @@ export async function GET(req: NextRequest) {
 
     // 5. Distribuição por Sistema Operacional (Telemetria Real)
     const osCounts: Record<string, number> = {};
-    scans.forEach((s) => {
+    fullScans.forEach((s) => {
       const os = s.os || "Outro";
       osCounts[os] = (osCounts[os] || 0) + 1;
     });
@@ -249,7 +281,7 @@ export async function GET(req: NextRequest) {
 
     // 6. Distribuição por Navegador (Telemetria Real)
     const browserCounts: Record<string, number> = {};
-    scans.forEach((s) => {
+    fullScans.forEach((s) => {
       const b = s.browser || "Outro";
       browserCounts[b] = (browserCounts[b] || 0) + 1;
     });
@@ -257,24 +289,13 @@ export async function GET(req: NextRequest) {
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value);
 
-    // 7. Mapa de calor de horários (00h às 23h) no fuso local
-    const hourlyDistribution = Array.from({ length: 24 }, (_, i) => ({
-      hour: `${i.toString().padStart(2, "0")}h`,
-      scans: 0,
-    }));
-    scans.forEach((s) => {
-      const h = getLocalHour(new Date(s.timestamp));
-      if (h >= 0 && h < 24) {
-        hourlyDistribution[h].scans += 1;
-      }
-    });
-
-    // 8. Top QR Codes acessados
+    // 7. Top QR Codes acessados
     const topQRs = [...userQrs]
       .sort((a, b) => b.scanCount - a.scanCount)
       .slice(0, 5);
 
     return NextResponse.json({
+      tier: "full",
       metrics: {
         totalScans,
         dailyAverage,

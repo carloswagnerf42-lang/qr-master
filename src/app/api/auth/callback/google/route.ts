@@ -5,9 +5,11 @@ import {
   verifyGoogleIdToken,
   safeCompare,
   getOAuthCookieOptions,
+  sanitizeOAuthNextPath,
   OAUTH_STATE_COOKIE,
   OAUTH_VERIFIER_COOKIE,
   GOOGLE_LINK_COOKIE,
+  OAUTH_NEXT_COOKIE,
 } from "@/lib/google-auth";
 
 /**
@@ -23,11 +25,38 @@ function clearOAuthCookies(res: NextResponse, hostname?: string): NextResponse {
   const cookieOptions = getOAuthCookieOptions(0, hostname);
   res.cookies.set(OAUTH_STATE_COOKIE, "", cookieOptions);
   res.cookies.set(OAUTH_VERIFIER_COOKIE, "", cookieOptions);
+  res.cookies.set(OAUTH_NEXT_COOKIE, "", cookieOptions);
   res.cookies.set(OAUTH_STATE_COOKIE, "", { maxAge: 0, path: "/" });
   res.cookies.set(OAUTH_VERIFIER_COOKIE, "", { maxAge: 0, path: "/" });
+  res.cookies.set(OAUTH_NEXT_COOKIE, "", { maxAge: 0, path: "/" });
   res.headers.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
   res.headers.set("Pragma", "no-cache");
   return res;
+}
+
+function parseUtmsFromCookie(raw?: string): {
+  utmSource: string | null;
+  utmMedium: string | null;
+  utmCampaign: string | null;
+  utmTerm: string | null;
+  utmContent: string | null;
+} {
+  const empty = { utmSource: null, utmMedium: null, utmCampaign: null, utmTerm: null, utmContent: null };
+  if (!raw) return empty;
+  try {
+    const parsed = JSON.parse(decodeURIComponent(raw));
+    const clean = (v: unknown) =>
+      typeof v === "string" && v.trim().length > 0 ? v.trim().slice(0, 120) : null;
+    return {
+      utmSource: clean(parsed.utm_source),
+      utmMedium: clean(parsed.utm_medium),
+      utmCampaign: clean(parsed.utm_campaign),
+      utmTerm: clean(parsed.utm_term),
+      utmContent: clean(parsed.utm_content),
+    };
+  } catch {
+    return empty;
+  }
 }
 
 export async function GET(req: NextRequest) {
@@ -112,8 +141,11 @@ export async function GET(req: NextRequest) {
       return clearOAuthCookies(res);
     }
 
+    const safeNextPath = sanitizeOAuthNextPath(req.cookies.get(OAUTH_NEXT_COOKIE)?.value);
+    const utmData = parseUtmsFromCookie(req.cookies.get("qrmaster_utms")?.value);
+
     // 4. Processa Login / Cadastro / Vinculação Segura
-    return await processGoogleUserAndRedirect(googleUser, idToken, appUrl);
+    return await processGoogleUserAndRedirect(googleUser, idToken, appUrl, safeNextPath, utmData);
   } catch (err) {
     console.error("[Google OAuth Exception]:", err);
     const res = NextResponse.redirect(`${appUrl}/login?error=server_error`);
@@ -147,7 +179,10 @@ export async function POST(req: NextRequest) {
       return clearOAuthCookies(res);
     }
 
-    return await processGoogleUserAndRedirect(googleUser, credential, appUrl);
+    const safeNextPath = sanitizeOAuthNextPath(req.cookies.get(OAUTH_NEXT_COOKIE)?.value);
+    const utmData = parseUtmsFromCookie(req.cookies.get("qrmaster_utms")?.value);
+
+    return await processGoogleUserAndRedirect(googleUser, credential, appUrl, safeNextPath, utmData);
   } catch (err) {
     console.error("[Google OAuth POST Exception]:", err);
     const res = NextResponse.redirect(`${appUrl}/login?error=server_error`);
@@ -158,8 +193,20 @@ export async function POST(req: NextRequest) {
 async function processGoogleUserAndRedirect(
   googleUser: { sub: string; email: string; name: string; picture?: string },
   credential: string,
-  appUrl: string
+  appUrl: string,
+  nextPath: string | null = null,
+  utmData?: {
+    utmSource: string | null;
+    utmMedium: string | null;
+    utmCampaign: string | null;
+    utmTerm: string | null;
+    utmContent: string | null;
+  }
 ) {
+  const successUrlObj = new URL(nextPath || "/dashboard", appUrl);
+  successUrlObj.searchParams.set("auth", "google");
+  const successRedirectUrl = successUrlObj.toString();
+
   // A. Verifica se existe conta em AuthAccount para este Google sub ID
   const existingAccount = await prisma.authAccount.findUnique({
     where: {
@@ -191,7 +238,7 @@ async function processGoogleUserAndRedirect(
       },
     });
 
-    const res = NextResponse.redirect(`${appUrl}/dashboard?auth=google`);
+    const res = NextResponse.redirect(successRedirectUrl);
     res.cookies.set(GOOGLE_LINK_COOKIE, "", getOAuthCookieOptions(0, appUrl));
     res.cookies.set(GOOGLE_LINK_COOKIE, "", { maxAge: 0, path: "/" });
     return clearOAuthCookies(res);
@@ -239,7 +286,7 @@ async function processGoogleUserAndRedirect(
       },
     });
 
-    const res = NextResponse.redirect(`${appUrl}/dashboard?auth=google`);
+    const res = NextResponse.redirect(successRedirectUrl);
     res.cookies.set(GOOGLE_LINK_COOKIE, "", getOAuthCookieOptions(0, appUrl));
     res.cookies.set(GOOGLE_LINK_COOKIE, "", { maxAge: 0, path: "/" });
     return clearOAuthCookies(res);
@@ -258,6 +305,11 @@ async function processGoogleUserAndRedirect(
       role: googleUser.email.toLowerCase().trim() === "masterdigitalqr@gmail.com" ? "ADMIN" : "USER",
       avatarUrl: googleUser.picture || null,
       planId: defaultPlan?.id || null,
+      utmSource: utmData?.utmSource ?? null,
+      utmMedium: utmData?.utmMedium ?? null,
+      utmCampaign: utmData?.utmCampaign ?? null,
+      utmTerm: utmData?.utmTerm ?? null,
+      utmContent: utmData?.utmContent ?? null,
       settings: {
         create: {
           theme: "system",
@@ -304,7 +356,7 @@ async function processGoogleUserAndRedirect(
     },
   });
 
-  const res = NextResponse.redirect(`${appUrl}/dashboard?auth=google`);
+  const res = NextResponse.redirect(successRedirectUrl);
   res.cookies.set(GOOGLE_LINK_COOKIE, "", getOAuthCookieOptions(0, appUrl));
   res.cookies.set(GOOGLE_LINK_COOKIE, "", { maxAge: 0, path: "/" });
   return clearOAuthCookies(res);

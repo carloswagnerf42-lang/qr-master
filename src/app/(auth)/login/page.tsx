@@ -9,6 +9,12 @@ import { BrandLogo } from "@/components/brand/BrandLogo";
 import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 import { LinkGoogleAccountModal } from "@/components/auth/LinkGoogleAccountModal";
 import { trackLogin } from "@/lib/analytics";
+import {
+  getPostAuthDestination,
+  parseBillingCycle,
+  parsePlanCode,
+  readPendingPlanSelection,
+} from "@/lib/plan-catalog";
 
 function LoginForm() {
   const router = useRouter();
@@ -31,6 +37,31 @@ function LoginForm() {
   });
 
   const handledErrorRef = useRef<string | null>(null);
+
+  const rawPlanParam = searchParams.get("plan");
+  const rawCycleParam = searchParams.get("cycle");
+  const [postAuthDestination, setPostAuthDestination] = useState<string>(() =>
+    rawPlanParam ? getPostAuthDestination(rawPlanParam, rawCycleParam) : "/dashboard"
+  );
+  const [registerHref, setRegisterHref] = useState<string>("/register");
+
+  useEffect(() => {
+    if (rawPlanParam) {
+      const p = parsePlanCode(rawPlanParam);
+      const c = p === "FREE" ? "month" : parseBillingCycle(rawCycleParam);
+      setPostAuthDestination(getPostAuthDestination(p, c));
+      setRegisterHref(`/register?plan=${encodeURIComponent(p)}&cycle=${encodeURIComponent(c)}`);
+      return;
+    }
+
+    const pending = readPendingPlanSelection();
+    if (pending && pending.plan !== "FREE") {
+      setPostAuthDestination(getPostAuthDestination(pending.plan, pending.cycle));
+      setRegisterHref(
+        `/register?plan=${encodeURIComponent(pending.plan)}&cycle=${encodeURIComponent(pending.cycle)}`
+      );
+    }
+  }, [rawPlanParam, rawCycleParam]);
 
   useEffect(() => {
     const linkEmail = searchParams.get("link_email");
@@ -92,12 +123,12 @@ function LoginForm() {
         return;
       }
 
-      toast.success("Bem-vindo ao QR MASTER!", "Redirecionando para o painel...");
-      const navigateToDashboard = () => {
-        router.push("/dashboard");
+      toast.success("Bem-vindo ao QR MASTER!", "Redirecionando...");
+      const navigateAfterLogin = () => {
+        router.push(postAuthDestination);
         router.refresh();
       };
-      trackLogin({ method: "google" }, navigateToDashboard);
+      trackLogin({ method: "google" }, navigateAfterLogin);
     } catch {
       toast.error("Erro de conexão", "Não foi possível conectar ao servidor.");
       setGoogleLoading(false);
@@ -123,12 +154,12 @@ function LoginForm() {
         return;
       }
 
-      toast.success("Bem-vindo ao QR MASTER!", "Redirecionando para o painel...");
-      const navigateToDashboard = () => {
-        router.push("/dashboard");
+      toast.success("Bem-vindo ao QR MASTER!", "Redirecionando...");
+      const navigateAfterLogin = () => {
+        router.push(postAuthDestination);
         router.refresh();
       };
-      trackLogin({ method: "email" }, navigateToDashboard);
+      trackLogin({ method: "email" }, navigateAfterLogin);
     } catch {
       toast.error("Erro de conexão", "Não foi possível conectar ao servidor.");
       setLoading(false);
@@ -208,6 +239,7 @@ function LoginForm() {
             <GoogleSignInButton
               text="signin_with"
               disabled={loading || googleLoading}
+              nextPath={postAuthDestination}
             />
 
             <div className="relative flex items-center justify-center">
@@ -268,7 +300,7 @@ function LoginForm() {
             <button
               type="submit"
               disabled={loading || googleLoading}
-              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#006CFF] to-[#0084FF] hover:from-[#006CFF] hover:to-[#00E0FF] text-white font-bold text-sm shadow-md shadow-blue-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99] disabled:opacity-50 mt-2"
+              className="w-full min-h-[48px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#006CFF] to-[#0084FF] hover:from-[#006CFF] hover:to-[#00E0FF] text-white font-bold text-sm shadow-md shadow-blue-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99] disabled:opacity-50 mt-2"
             >
               {loading ? (
                 <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -283,7 +315,7 @@ function LoginForm() {
 
           <div className="text-center pt-2 border-t border-slate-800 text-xs text-slate-400">
             Ainda não tem uma conta?{" "}
-            <Link href="/register" className="font-semibold text-cyan-400 hover:text-cyan-300 hover:underline">
+            <Link href={registerHref} className="font-semibold text-cyan-400 hover:text-cyan-300 hover:underline">
               Criar conta gratuita
             </Link>
           </div>
@@ -298,11 +330,11 @@ function LoginForm() {
         onClose={() => setLinkingModal((prev) => ({ ...prev, isOpen: false }))}
         onSuccess={() => {
           setLinkingModal((prev) => ({ ...prev, isOpen: false }));
-          const navigateToDashboard = () => {
-            router.push("/dashboard");
+          const navigateAfterLogin = () => {
+            router.push(postAuthDestination);
             router.refresh();
           };
-          trackLogin({ method: "google" }, navigateToDashboard);
+          trackLogin({ method: "google" }, navigateAfterLogin);
         }}
       />
     </div>

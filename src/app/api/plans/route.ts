@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { isWhatsappReminderConfigured } from "@/lib/subscription-reminders";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -16,6 +17,7 @@ export async function GET() {
         priceYear: true,
         maxQRCodes: true,
         maxQRCodesYear: true,
+        maxDynamicQRs: true,
         dynamicQRs: true,
         analytics: true,
         exportSvg: true,
@@ -26,7 +28,13 @@ export async function GET() {
     });
 
     return NextResponse.json(
-      { success: true, plans },
+      {
+        success: true,
+        plans,
+        capabilities: {
+          whatsappRemindersEnabled: isWhatsappReminderConfigured(),
+        },
+      },
       {
         headers: {
           "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",

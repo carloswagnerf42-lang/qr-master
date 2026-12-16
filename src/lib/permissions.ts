@@ -4,6 +4,7 @@ export type PermissionAction =
   | "create_qr"
   | "dynamic_qr"
   | "analytics"
+  | "advanced_analytics"
   | "export_svg"
   | "export_pdf"
   | "custom_logo"
@@ -17,6 +18,7 @@ export interface PlanDetails {
   priceYear?: number;
   maxQRCodes: number;
   maxQRCodesYear?: number | null;
+  maxDynamicQRs?: number | null;
   dynamicQRs: boolean;
   analytics: boolean;
   exportSvg: boolean;
@@ -31,6 +33,10 @@ export interface SubscriptionDetails {
   gateway?: string;
   gatewayCustomerId?: string | null;
   gatewaySubscriptionId?: string | null;
+  lastPaymentId?: string | null;
+  lastPaidAt?: Date | null;
+  lastBillingCycle?: string | null;
+  lastAmountPaid?: number | null;
   currentPeriodStart?: Date;
   currentPeriodEnd: Date;
   cancelAtPeriodEnd?: boolean;
@@ -42,8 +48,15 @@ export interface UserPlanContext {
   role: string;
   planId?: string | null;
   plan?: PlanDetails | null;
-  qrCodeCount: number; // QRs criados no mês/ciclo atual
-  totalQrCodeCount?: number; // QRs totais no acervo
+  qrCodeCount: number; // QRs criados no mês/ciclo atual (PRO/BUSINESS) ou ativos
+  totalQrCodeCount?: number; // QRs totais no acervo (deletedAt: null)
+  activeStaticCount?: number; // QRs estáticos ativos (deletedAt: null)
+  activeDynamicCount?: number; // QRs dinâmicos ativos (deletedAt: null)
+  maxStaticQRs?: number;
+  maxDynamicQRs?: number | null;
+  freeDynamicQrId?: string | null;
+  resolvedFreeDynamicQrId?: string | null;
+  analyticsTier?: "basic" | "full";
   currentMonthLimit?: number; // Limite mensal aplicável (ex: 5, 15, 999999)
   currentMonthStart?: Date;
   currentMonthEnd?: Date;
@@ -146,8 +159,9 @@ export const DEFAULT_FREE_PLAN: PlanDetails = {
   priceYear: 0,
   maxQRCodes: 5,
   maxQRCodesYear: 5,
-  dynamicQRs: false,
-  analytics: false,
+  maxDynamicQRs: 1,
+  dynamicQRs: true,
+  analytics: true,
   exportSvg: false,
   exportPdf: false,
   customLogo: false,
@@ -224,6 +238,94 @@ export function resolveMonthlyQuota(
 }
 
 /**
+ * Resolve deterministicmente qual QR Code dinâmico permanece ativo no plano FREE.
+ * Regra oficial:
+ * 1. Se o usuário escolheu explicitamente um QR dinâmico (freeDynamicQrId) ainda existente e não excluído, mantém ele.
+ * 2. Caso contrário (ex: downgrade sem escolha explícita), mantém provisoriamente o dinâmico ativo
+ *    com mais scans nos últimos 30 dias (desempate pelo mais antigo createdAt ASC, depois id ASC).
+ */
+export interface FreeDynamicCandidate {
+  id: string;
+  status: string;
+  createdAt: Date;
+}
+
+/**
+ * Seleção determinística pura do QR dinâmico ativo no FREE:
+ * prioriza escolha explícita do usuário; caso contrário, maior volume de scans em 30 dias
+ * com desempate pelo QR Code mais antigo.
+ */
+export function selectFreeDynamicQrId(
+  dynamicQrs: FreeDynamicCandidate[],
+  scans30dByQr: Map<string, number>,
+  preferredQrId?: string | null
+): string | null {
+  if (dynamicQrs.length === 0) return null;
+
+  if (preferredQrId && dynamicQrs.some((q) => q.id === preferredQrId)) {
+    return preferredQrId;
+  }
+
+  const activeCandidates = dynamicQrs.filter((q) => q.status === "ACTIVE");
+  const pool = activeCandidates.length > 0 ? activeCandidates : dynamicQrs;
+
+  const sorted = [...pool].sort((a, b) => {
+    const diffScans = (scans30dByQr.get(b.id) || 0) - (scans30dByQr.get(a.id) || 0);
+    if (diffScans !== 0) return diffScans;
+    const diffTime = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+    if (diffTime !== 0) return diffTime;
+    return a.id.localeCompare(b.id);
+  });
+
+  return sorted[0]?.id ?? null;
+}
+
+export async function resolveActiveFreeDynamicQrId(
+  userId: string,
+  preferredQrId?: string | null
+): Promise<string | null> {
+  const dynamicQrs = await prisma.qRCode.findMany({
+    where: {
+      userId,
+      isDynamic: true,
+      deletedAt: null,
+    },
+    select: {
+      id: true,
+      status: true,
+      createdAt: true,
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+
+  if (dynamicQrs.length === 0) return null;
+  if (preferredQrId && dynamicQrs.some((q) => q.id === preferredQrId)) {
+    return preferredQrId;
+  }
+
+  const activeCandidates = dynamicQrs.filter((q) => q.status === "ACTIVE");
+  const pool = activeCandidates.length > 0 ? activeCandidates : dynamicQrs;
+  if (pool.length === 1) return pool[0].id;
+
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const scanCounts = await prisma.qRCodeScan.groupBy({
+    by: ["qrCodeId"],
+    where: {
+      qrCodeId: { in: pool.map((q) => q.id) },
+      timestamp: { gte: thirtyDaysAgo },
+    },
+    _count: { _all: true },
+  });
+
+  const countMap = new Map<string, number>();
+  for (const row of scanCounts) {
+    countMap.set(row.qrCodeId, row._count._all);
+  }
+
+  return selectFreeDynamicQrId(dynamicQrs, countMap, preferredQrId);
+}
+
+/**
  * Busca o usuário com seu plano ativo e contagem real de QR codes ativos
  */
 export async function getUserPlanAndUsage(userId: string): Promise<UserPlanContext | null> {
@@ -233,6 +335,7 @@ export async function getUserPlanAndUsage(userId: string): Promise<UserPlanConte
       id: true,
       role: true,
       planId: true,
+      freeDynamicQrId: true,
       createdAt: true,
       plan: true,
       subscription: {
@@ -244,6 +347,10 @@ export async function getUserPlanAndUsage(userId: string): Promise<UserPlanConte
           gateway: true,
           gatewayCustomerId: true,
           gatewaySubscriptionId: true,
+          lastPaymentId: true,
+          lastPaidAt: true,
+          lastBillingCycle: true,
+          lastAmountPaid: true,
           currentPeriodStart: true,
           currentPeriodEnd: true,
           cancelAtPeriodEnd: true,
@@ -263,6 +370,11 @@ export async function getUserPlanAndUsage(userId: string): Promise<UserPlanConte
   if (!user) return null;
 
   const totalQrCodeCount = user._count.qrCodes;
+  const [activeStaticCount, activeDynamicCount] = await Promise.all([
+    prisma.qRCode.count({ where: { userId, isDynamic: false, deletedAt: null } }),
+    prisma.qRCode.count({ where: { userId, isDynamic: true, deletedAt: null } }),
+  ]);
+
   const { isYearly, currentMonthStart, currentMonthEnd } = calculateUserMonthlyQuotaWindow(
     user.createdAt,
     user.subscription
@@ -300,6 +412,13 @@ export async function getUserPlanAndUsage(userId: string): Promise<UserPlanConte
       plan: user.plan || DEFAULT_FREE_PLAN,
       qrCodeCount: monthQrCodeCount,
       totalQrCodeCount,
+      activeStaticCount,
+      activeDynamicCount,
+      maxStaticQRs: 999999,
+      maxDynamicQRs: null,
+      freeDynamicQrId: user.freeDynamicQrId,
+      resolvedFreeDynamicQrId: null,
+      analyticsTier: "full",
       currentMonthLimit: 999999,
       currentMonthStart,
       currentMonthEnd,
@@ -326,21 +445,42 @@ export async function getUserPlanAndUsage(userId: string): Promise<UserPlanConte
     plan = freePlan || DEFAULT_FREE_PLAN;
   }
 
-  // Determina o limite mensal aplicável
-  const currentMonthLimit = resolveMonthlyQuota(plan, isYearly);
+  const isFree = plan.name === "FREE";
+  const resolvedFreeDynamicQrId = isFree
+    ? await resolveActiveFreeDynamicQrId(user.id, user.freeDynamicQrId)
+    : null;
 
-  const effectivePlan: PlanDetails = {
-    ...plan,
-    maxQRCodes: currentMonthLimit,
-  };
+  // Determina o limite mensal aplicável (PRO/BUSINESS usam ledger mensal; FREE usa vagas ativas: 5 estáticos + 1 dinâmico)
+  const currentMonthLimit = resolveMonthlyQuota(plan, isYearly);
+  const maxDynamicQRs = isFree ? (plan.maxDynamicQRs ?? 1) : null;
+
+  const effectivePlan: PlanDetails = isFree
+    ? {
+        ...plan,
+        maxQRCodes: plan.maxQRCodes ?? 5,
+        maxDynamicQRs,
+        dynamicQRs: true,
+        analytics: true,
+      }
+    : {
+        ...plan,
+        maxQRCodes: currentMonthLimit,
+      };
 
   return {
     id: user.id,
     role: user.role,
     planId: plan.id || user.planId,
     plan: effectivePlan,
-    qrCodeCount: monthQrCodeCount,
+    qrCodeCount: isFree ? activeStaticCount : monthQrCodeCount,
     totalQrCodeCount,
+    activeStaticCount,
+    activeDynamicCount,
+    maxStaticQRs: isFree ? effectivePlan.maxQRCodes : currentMonthLimit,
+    maxDynamicQRs,
+    freeDynamicQrId: user.freeDynamicQrId,
+    resolvedFreeDynamicQrId,
+    analyticsTier: isFree ? "basic" : "full",
     currentMonthLimit,
     currentMonthStart,
     currentMonthEnd,
@@ -348,6 +488,65 @@ export async function getUserPlanAndUsage(userId: string): Promise<UserPlanConte
     subscriptionStatus: user.subscription?.status || null,
     subscription: user.subscription,
   };
+}
+
+/**
+ * Validação centralizada de criação/restauração de QR Code conforme tipo (estático vs dinâmico) e plano.
+ * - FREE: vagas ativas (1 dinâmico ativo + 5 estáticos ativos; excluir libera vaga).
+ * - PRO: até 15 novas criações por janela mensal (ledger imutável; exclusão não devolve cota).
+ * - BUSINESS / ADMIN: ilimitado.
+ */
+export function checkQrCreationAllowance(
+  user: UserPlanContext | null | undefined,
+  isDynamic: boolean
+): PermissionCheckResult {
+  if (!user) {
+    return {
+      allowed: false,
+      reason: "Usuário não autenticado ou inexistente.",
+      code: "UNAUTHORIZED",
+    };
+  }
+
+  if (user.role === "ADMIN") {
+    return { allowed: true };
+  }
+
+  const plan = user.plan || DEFAULT_FREE_PLAN;
+
+  if (plan.name === "FREE") {
+    if (isDynamic) {
+      const maxDyn = user.maxDynamicQRs ?? plan.maxDynamicQRs ?? 1;
+      const activeDyn = user.activeDynamicCount ?? 0;
+      if (activeDyn >= maxDyn) {
+        return {
+          allowed: false,
+          reason: `O plano FREE inclui ${maxDyn} QR Code dinâmico ativo. Exclua o atual para liberar a vaga ou faça upgrade para o plano PRO (até 15 QR Codes/mês).`,
+          code: "LIMIT_REACHED",
+          requiredPlan: "PRO",
+          limit: maxDyn,
+          current: activeDyn,
+        };
+      }
+      return { allowed: true };
+    }
+
+    const maxStat = user.maxStaticQRs ?? plan.maxQRCodes ?? 5;
+    const activeStat = user.activeStaticCount ?? user.qrCodeCount ?? 0;
+    if (activeStat >= maxStat) {
+      return {
+        allowed: false,
+        reason: `Você atingiu o limite de ${maxStat} QR Codes estáticos ativos do plano FREE. Exclua um código estático para liberar uma vaga ou faça upgrade para o plano PRO.`,
+        code: "LIMIT_REACHED",
+        requiredPlan: "PRO",
+        limit: maxStat,
+        current: activeStat,
+      };
+    }
+    return { allowed: true };
+  }
+
+  return checkPermission(user, "create_qr");
 }
 
 /**
@@ -374,6 +573,26 @@ export function checkPermission(
 
   switch (action) {
     case "create_qr": {
+      if (
+        plan.name === "FREE" &&
+        user.activeStaticCount !== undefined &&
+        user.activeDynamicCount !== undefined
+      ) {
+        const maxStat = user.maxStaticQRs ?? plan.maxQRCodes ?? 5;
+        const maxDyn = user.maxDynamicQRs ?? plan.maxDynamicQRs ?? 1;
+        if (user.activeStaticCount >= maxStat && user.activeDynamicCount >= maxDyn) {
+          return {
+            allowed: false,
+            reason: `Você atingiu as vagas ativas do plano FREE (${maxDyn} dinâmico + ${maxStat} estáticos). Exclua um QR Code para liberar vaga ou faça upgrade para o plano PRO.`,
+            code: "LIMIT_REACHED",
+            requiredPlan: "PRO",
+            limit: maxStat,
+            current: user.activeStaticCount,
+          };
+        }
+        return { allowed: true };
+      }
+
       const limit = user.currentMonthLimit ?? plan.maxQRCodes;
       if (user.qrCodeCount >= limit) {
         const resetDateStr = user.currentMonthEnd
@@ -416,6 +635,18 @@ export function checkPermission(
         return {
           allowed: false,
           reason: `O acesso a métricas e estatísticas de escaneamento em tempo real requer o plano PRO ou BUSINESS.`,
+          code: "UPGRADE_REQUIRED",
+          requiredPlan: "PRO",
+        };
+      }
+      return { allowed: true };
+    }
+
+    case "advanced_analytics": {
+      if (plan.name === "FREE" || !plan.analytics) {
+        return {
+          allowed: false,
+          reason: `Métricas avançadas (dispositivos, sistemas, navegadores e comparativos de período) são exclusivas dos planos PRO e BUSINESS.`,
           code: "UPGRADE_REQUIRED",
           requiredPlan: "PRO",
         };

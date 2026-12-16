@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from "react";
 import { UpgradeModal, UpgradeReason } from "@/components/UpgradeModal";
-import { evalQuotaCanCreate, QuotaGateDecision } from "@/lib/quota-gate";
+import { evalQuotaCanCreate, evalFreeSlotsStatus, QuotaGateDecision } from "@/lib/quota-gate";
 
 export interface InitialQuotaData {
   planName: string;
@@ -12,6 +12,10 @@ export interface InitialQuotaData {
   canCreate: boolean;
   isUnlimited: boolean;
   role?: string;
+  activeStaticCount?: number;
+  activeDynamicCount?: number;
+  maxStaticQRs?: number;
+  maxDynamicQRs?: number | null;
 }
 
 export interface QuotaContextType {
@@ -20,6 +24,12 @@ export interface QuotaContextType {
   usedQRCodes: number;
   remainingQRCodes: number;
   canCreate: boolean;
+  canCreateStatic: boolean;
+  canCreateDynamic: boolean;
+  activeStaticCount: number;
+  activeDynamicCount: number;
+  maxStaticQRs: number;
+  maxDynamicQRs: number | null;
   isUnlimited: boolean;
   loading: boolean;
   requireCreationQuota: (e?: React.SyntheticEvent) => boolean;
@@ -55,13 +65,30 @@ export function QuotaProvider({
   const [modalReason, setModalReason] = useState<UpgradeReason>("LIMIT_REACHED");
   const [modalLimit, setModalLimit] = useState<number>(5);
 
+  const freeSlots = useMemo(() => {
+    return evalFreeSlotsStatus({
+      activeStaticCount: quotaData.activeStaticCount ?? quotaData.usedQRCodes ?? 0,
+      activeDynamicCount: quotaData.activeDynamicCount ?? 0,
+      maxStaticQRs: quotaData.maxStaticQRs ?? quotaData.maxQRCodes ?? 5,
+      maxDynamicQRs: quotaData.maxDynamicQRs ?? 1,
+    });
+  }, [quotaData]);
+
   const decision = useMemo<QuotaGateDecision>(() => {
-    return evalQuotaCanCreate(
+    const base = evalQuotaCanCreate(
       { name: quotaData.planName, maxQRCodes: quotaData.maxQRCodes },
       quotaData.usedQRCodes,
       quotaData.role
     );
-  }, [quotaData]);
+    if (quotaData.planName === "FREE" && quotaData.role !== "ADMIN" && quotaData.activeStaticCount !== undefined) {
+      return {
+        ...base,
+        allowed: freeSlots.canCreateAny,
+        canCreate: freeSlots.canCreateAny,
+      };
+    }
+    return base;
+  }, [quotaData, freeSlots]);
 
   const refreshQuota = useCallback(async () => {
     try {
@@ -79,7 +106,7 @@ export function QuotaProvider({
           const remainingQRCodes = data.usage?.remainingQRCodes ?? Math.max(0, maxQRCodes - usedQRCodes);
           const role = data.user.role;
           const isUnlimited = Boolean(role === "ADMIN" || planName === "BUSINESS" || maxQRCodes > 9999);
-          const canCreate = data.permissions?.create_qr ?? (isUnlimited || usedQRCodes < maxQRCodes);
+          const canCreate = data.permissions?.create_qr ?? (isUnlimited || usedQRCodes < maxQodesFallback(maxQRCodes));
 
           setQuotaData({
             planName,
@@ -89,6 +116,10 @@ export function QuotaProvider({
             canCreate,
             isUnlimited,
             role,
+            activeStaticCount: data.usage?.activeStaticCount ?? 0,
+            activeDynamicCount: data.usage?.activeDynamicCount ?? 0,
+            maxStaticQRs: data.usage?.maxStaticQRs ?? maxQRCodes,
+            maxDynamicQRs: data.usage?.maxDynamicQRs ?? null,
           });
         }
       }
@@ -133,12 +164,20 @@ export function QuotaProvider({
     return true;
   }, [decision.canCreate, decision.limit, openUpgradeModal]);
 
+  const isFree = decision.currentPlan === "FREE" && quotaData.role !== "ADMIN";
+
   const value = useMemo<QuotaContextType>(() => ({
     planName: decision.currentPlan,
     maxQRCodes: decision.limit,
     usedQRCodes: decision.current,
     remainingQRCodes: decision.remaining,
     canCreate: decision.canCreate,
+    canCreateStatic: isFree ? freeSlots.canCreateStatic : decision.canCreate,
+    canCreateDynamic: isFree ? freeSlots.canCreateDynamic : decision.canCreate,
+    activeStaticCount: quotaData.activeStaticCount ?? decision.current,
+    activeDynamicCount: quotaData.activeDynamicCount ?? 0,
+    maxStaticQRs: quotaData.maxStaticQRs ?? decision.limit,
+    maxDynamicQRs: quotaData.maxDynamicQRs ?? (isFree ? 1 : null),
     isUnlimited: decision.isUnlimited,
     loading,
     requireCreationQuota,
@@ -146,7 +185,7 @@ export function QuotaProvider({
     closeUpgradeModal,
     refreshQuota,
     decision,
-  }), [decision, loading, requireCreationQuota, openUpgradeModal, closeUpgradeModal, refreshQuota]);
+  }), [decision, freeSlots, isFree, quotaData, loading, requireCreationQuota, openUpgradeModal, closeUpgradeModal, refreshQuota]);
 
   return (
     <QuotaContext.Provider value={value}>
@@ -163,6 +202,10 @@ export function QuotaProvider({
   );
 }
 
+function maxQodesFallback(n: number): number {
+  return n;
+}
+
 export function useQuota(): QuotaContextType {
   const context = useContext(QuotaContext);
   if (!context) {
@@ -174,6 +217,12 @@ export function useQuota(): QuotaContextType {
       usedQRCodes: 0,
       remainingQRCodes: 5,
       canCreate: true,
+      canCreateStatic: true,
+      canCreateDynamic: true,
+      activeStaticCount: 0,
+      activeDynamicCount: 0,
+      maxStaticQRs: 5,
+      maxDynamicQRs: 1,
       isUnlimited: false,
       loading: false,
       requireCreationQuota: () => true,

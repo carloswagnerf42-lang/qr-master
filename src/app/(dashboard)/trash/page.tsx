@@ -48,6 +48,9 @@ export default function TrashPage() {
       if (res.ok) {
         toast.success("Restaurado!", `O QR Code "${name}" voltou para sua lista ativa.`);
         loadTrash();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        toast.error("Não foi possível restaurar", data.error || "Verifique o limite de vagas do seu plano.");
       }
     } catch {
       toast.error("Erro ao restaurar");

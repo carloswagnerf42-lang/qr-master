@@ -133,6 +133,35 @@ export function evalQuotaCanCreate(
 }
 
 /**
+ * Avaliação específica das vagas ativas do plano FREE (1 dinâmico + 5 estáticos).
+ */
+export function evalFreeSlotsStatus(params: {
+  activeStaticCount: number;
+  activeDynamicCount: number;
+  maxStaticQRs?: number;
+  maxDynamicQRs?: number;
+}) {
+  const maxStatic = params.maxStaticQRs ?? 5;
+  const maxDynamic = params.maxDynamicQRs ?? 1;
+  const usedStatic = Math.max(0, params.activeStaticCount);
+  const usedDynamic = Math.max(0, params.activeDynamicCount);
+  const remainingStatic = Math.max(0, maxStatic - usedStatic);
+  const remainingDynamic = Math.max(0, maxDynamic - usedDynamic);
+
+  return {
+    maxStatic,
+    usedStatic,
+    remainingStatic,
+    canCreateStatic: usedStatic < maxStatic,
+    maxDynamic,
+    usedDynamic,
+    remainingDynamic,
+    canCreateDynamic: usedDynamic < maxDynamic,
+    canCreateAny: usedStatic < maxStatic || usedDynamic < maxDynamic,
+  };
+}
+
+/**
  * Helper de pluralização para contagem de QR Codes:
  * - 0 -> "0 QR Codes"
  * - 1 -> "1 QR Code"

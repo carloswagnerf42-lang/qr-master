@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { QuotaProvider } from "@/contexts/QuotaContext";
-import { getUserPlanAndUsage } from "@/lib/permissions";
+import { getUserPlanAndUsage, checkPermission } from "@/lib/permissions";
 import { GoogleAuthTracker } from "@/components/analytics/GoogleAuthTracker";
 
 export const metadata: Metadata = {
@@ -29,7 +29,7 @@ export default async function DashboardLayout({
   const maxQRCodes = userContext?.plan?.maxQRCodes ?? (planName === "PRO" ? 15 : 5);
   const usedQRCodes = userContext?.qrCodeCount ?? 0;
   const isUnlimited = Boolean(user.role === "ADMIN" || planName === "BUSINESS" || maxQRCodes > 9999);
-  const canCreate = isUnlimited || usedQRCodes < maxQRCodes;
+  const canCreate = checkPermission(userContext, "create_qr").allowed;
 
   const initialQuota = {
     planName,
@@ -39,6 +39,10 @@ export default async function DashboardLayout({
     canCreate,
     isUnlimited,
     role: user.role,
+    activeStaticCount: userContext?.activeStaticCount ?? 0,
+    activeDynamicCount: userContext?.activeDynamicCount ?? 0,
+    maxStaticQRs: userContext?.maxStaticQRs ?? maxQRCodes,
+    maxDynamicQRs: userContext?.maxDynamicQRs ?? null,
   };
 
   return (

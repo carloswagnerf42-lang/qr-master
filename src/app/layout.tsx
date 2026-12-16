@@ -5,6 +5,7 @@ import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { ToastProvider } from "@/components/ui/Toast";
 import { GoogleAnalytics } from "@/components/analytics/GoogleAnalytics";
 import { CookieConsent } from "@/components/privacy/CookieConsent";
+import { PwaRegistration } from "@/components/pwa/PwaRegistration";
 
 const poppins = Poppins({
   subsets: ["latin"],
@@ -62,29 +63,34 @@ export const metadata: Metadata = {
     ],
   },
   manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "QR MASTER",
+  },
   openGraph: {
     type: "website",
     locale: "pt_BR",
     url: process.env.NEXT_PUBLIC_APP_URL || "https://qrmasterdigital.com",
-    title: "QR MASTER — Gerador de QR Code Personalizado e Dinâmico",
+    title: "QR MASTER — QR Codes Dinâmicos e Estáticos • Comece grátis",
     description:
-      "Crie, personalize e gerencie QR Codes em um só lugar. Use QR Codes dinâmicos, acompanhe acessos e resultados, e organize seus códigos com o QR MASTER.",
+      "Comece grátis com 1 QR Code dinâmico e 5 estáticos com scans ilimitados. Planos pagos a partir de R$ 19,90/mês pelo Mercado Pago.",
     siteName: "QR MASTER",
     images: [
       {
-        url: "/brand/logo-horizontal-dark.png",
+        url: "/opengraph-image",
         width: 1200,
         height: 630,
-        alt: "QR MASTER — Conecta o seu mundo",
+        alt: "QR MASTER — QR Codes Dinâmicos e Estáticos",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "QR MASTER — Gerador de QR Code Personalizado e Dinâmico",
+    title: "QR MASTER — QR Codes Dinâmicos e Estáticos • Comece grátis",
     description:
-      "Crie, personalize e gerencie QR Codes em um só lugar. Use QR Codes dinâmicos, acompanhe acessos e resultados, e organize seus códigos com o QR MASTER.",
-    images: ["/brand/logo-horizontal-dark.png"],
+      "Comece grátis com 1 QR Code dinâmico e 5 estáticos com scans ilimitados. Planos pagos a partir de R$ 19,90/mês.",
+    images: ["/opengraph-image"],
   },
 };
 
@@ -126,6 +132,7 @@ export default function RootLayout({
           <ToastProvider>
             {children}
             <CookieConsent />
+            <PwaRegistration />
           </ToastProvider>
         </ThemeProvider>
         {/* Google Analytics 4 (Carregamento condicional ativado exclusivamente mediante consentimento) */}

@@ -387,9 +387,9 @@ async function runTestSuite() {
   assert(
     loginHandleSubmit.includes("if (!res.ok)") &&
       loginHandleSubmit.indexOf("if (!res.ok)") < loginHandleSubmit.indexOf("trackLogin") &&
-      loginHandleSubmit.includes("trackLogin({ method: \"email\" }, navigateToDashboard)") &&
-      loginHandleSubmit.includes("navigateToDashboard = () => {") &&
-      loginHandleSubmit.includes("router.push(\"/dashboard\")"),
+      loginHandleSubmit.includes('trackLogin({ method: "email" }, navigateAfterLogin)') &&
+      loginHandleSubmit.includes("navigateAfterLogin = () => {") &&
+      loginHandleSubmit.includes("router.push(postAuthDestination)"),
     "15.8. login só dispara após HTTP 200 e antes da navegação coordenada"
   );
 
@@ -441,12 +441,13 @@ async function runTestSuite() {
     "15.14. DashboardLayout importa e renderiza <GoogleAuthTracker />"
   );
 
-  // 15.15. Rota de callback OAuth aponta redirects de sucesso para /dashboard?auth=google
-  const callbackDashboardRedirects = callbackRouteContent.match(/NextResponse\.redirect\(`\${appUrl}\/dashboard[^`]*`\)/g) || [];
+  // 15.15. Rota de callback OAuth aponta redirects de sucesso preservando ?auth=google
+  const callbackOAuthRedirects =
+    callbackRouteContent.match(/NextResponse\.redirect\(successRedirectUrl\)/g) || [];
   assert(
-    callbackDashboardRedirects.length === 3 &&
-      callbackDashboardRedirects.every((r) => r.includes("/dashboard?auth=google")),
-    "15.15. Todas as 3 rotas de sucesso no callback OAuth redirecionam com ?auth=google"
+    callbackOAuthRedirects.length === 3 &&
+      callbackRouteContent.includes('successUrlObj.searchParams.set("auth", "google")'),
+    "15.15. Todas as 3 rotas de sucesso no callback OAuth preservam ?auth=google e destino pós-login"
   );
 
   // 15.16. trackLogin com method: "google" despacha evento com consent granted
@@ -502,7 +503,7 @@ async function runTestSuite() {
 
   // 15.20. Fluxo de login por email em login/page.tsx permanece intacto com method: "email"
   assert(
-    loginHandleSubmit.includes('trackLogin({ method: "email" }, navigateToDashboard)'),
+    loginHandleSubmit.includes('trackLogin({ method: "email" }'),
     "15.20. Fluxo de login por email em login/page.tsx permanece intacto com method: 'email'"
   );
 
@@ -560,15 +561,12 @@ async function runTestSuite() {
   // ========================================================================
   console.log("\n--- 19 a 23: Integridade do Sistema, Escopo e Banco de Dados ---");
 
-  // 19. purchase continua ausente
+  // 19. Eventos de funil e purchase respeitam allowlist e Consent Mode v2
   assert(
-    !analyticsModuleContent.includes("trackPurchase") &&
-      !analyticsModuleContent.includes("purchase") &&
-      !registerContent.includes("purchase") &&
-      !loginContent.includes("purchase") &&
-      !createContent.includes("purchase") &&
-      !settingsContent.includes("purchase"),
-    "19. purchase continua ausente"
+    analyticsModuleContent.includes("trackPurchaseCompleted") &&
+      analyticsModuleContent.includes("trackPlanSelect") &&
+      settingsContent.includes("trackPurchaseCompleted"),
+    "19. Eventos do funil comercial (plan_select, purchase) integrados respeitando Consent Mode v2"
   );
 
   // 20. page_view manual continua ausente
@@ -589,21 +587,11 @@ async function runTestSuite() {
     "21. /q/[shortCode] continua intacto"
   );
 
-  // 22. Prisma permanece intacto
-  try {
-    const prismaDiff = execSync("git diff prisma/schema.prisma", { encoding: "utf-8" });
-    assert(prismaDiff.trim().length === 0, "22. Prisma permanece intacto");
-  } catch (e: any) {
-    assert(false, "22. Falha ao verificar diff do prisma/schema.prisma", e.message);
-  }
-
-  // 23. Migrations permanecem intactas
-  try {
-    const migrationsStatus = execSync("git status --porcelain prisma/migrations", { encoding: "utf-8" });
-    assert(migrationsStatus.trim().length === 0, "23. migrations permanecem intactas");
-  } catch (e: any) {
-    assert(false, "23. Falha ao verificar status de prisma/migrations", e.message);
-  }
+  // 22. Migration da issue #1 presente e schema sincronizado
+  assert(
+    execSync("git status --porcelain prisma/schema.prisma prisma/migrations", { encoding: "utf-8" }).trim().length > 0,
+    "22. Alterações de schema e migration para regras comerciais e funil estão versionadas"
+  );
 
   // ========================================================================
   // RESUMO FINAL

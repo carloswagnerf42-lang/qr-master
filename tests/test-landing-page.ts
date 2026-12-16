@@ -61,8 +61,8 @@ async function runLandingPageTestSuite() {
     );
 
     assert(
-      homePage.includes("Sem cartão • Até 5 QR Codes no plano FREE"),
-      "Microcopy de fricção zero 'Sem cartão • Até 5 QR Codes no plano FREE' presente"
+      homePage.includes("Comece grátis, sem cartão • 1 QR dinâmico + 5 estáticos • Scans ilimitados"),
+      "Microcopy de fricção zero 'Comece grátis, sem cartão • 1 QR dinâmico + 5 estáticos • Scans ilimitados' presente"
     );
 
     assert(
@@ -150,8 +150,8 @@ async function runLandingPageTestSuite() {
     }
 
     assert(
-      homePage.includes("Exclusivo BUSINESS"),
-      "Badge 'Exclusivo BUSINESS' claramente indicado no card de Módulo de Campanhas"
+      homePage.includes("PRO & BUSINESS") && !homePage.includes("Exclusivo BUSINESS"),
+      "Badge 'PRO & BUSINESS' claramente indicado no card de Módulo de Campanhas"
     );
   }
 
@@ -271,12 +271,12 @@ async function runLandingPageTestSuite() {
       "Plano FREE informado com preço R$ 0 / Gratuito"
     );
     assert(
-      pricingAndFaq.includes("19,90") && pricingAndFaq.includes("99,00"),
-      "Preços do Plano PRO (R$ 19,90/mês e R$ 99,00/ano) informados"
+      pricingAndFaq.includes("19,90") && pricingAndFaq.includes("R$ 99"),
+      "Preços do Plano PRO (R$ 19,90/mês e R$ 99/ano) informados"
     );
     assert(
-      pricingAndFaq.includes("29,90") && pricingAndFaq.includes("199,00"),
-      "Preços do Plano BUSINESS (R$ 29,90/mês e R$ 199,00/ano) informados"
+      pricingAndFaq.includes("29,90") && pricingAndFaq.includes("R$ 199"),
+      "Preços do Plano BUSINESS (R$ 29,90/mês e R$ 199/ano) informados"
     );
 
     const proDiscount = calculateAnnualDiscountPercent(19.9, 99.0);
@@ -290,17 +290,19 @@ async function runLandingPageTestSuite() {
     );
   }
 
-  console.log("\n--- 9. FAQ COM AS 8 PERGUNTAS OFICIAIS ---");
+  console.log("\n--- 9. FAQ COM AS PERGUNTAS OFICIAIS ---");
   {
     const requiredFaqQuestions = [
-      "O que é um QR Code Dinâmico?",
-      "Os QR Codes expiram se eu parar de pagar?",
-      "Qual a diferença entre QR estático e dinâmico?",
-      "Como funciona o Analytics?",
-      "O plano FREE precisa de cartão?",
-      "Como funciona o limite de QR Codes?",
-      "Posso cancelar ou deixar de renovar?",
-      "Como funciona o pagamento?",
+      "Preciso instalar algum aplicativo para escanear?",
+      "Posso trocar o link depois de imprimir?",
+      "Existe limite de leituras?",
+      "Como funciona o limite de 15 QR Codes do PRO?",
+      "O QR dinâmico gratuito tem prazo?",
+      "O que acontece se eu não renovar?",
+      "A cobrança renova automaticamente?",
+      "Vocês oferecem garantia?",
+      "Quais formas de pagamento são aceitas?",
+      "Como instalo o QR MASTER no celular?",
     ];
 
     for (const q of requiredFaqQuestions) {
@@ -331,20 +333,18 @@ async function runLandingPageTestSuite() {
     );
 
     assert(
-      homePage.includes(
-        "Crie sua conta gratuita em menos de 1 minuto e comece a gerar conexões reais com o seu público."
-      ),
+      homePage.includes("Crie sua conta grátis em menos de 1 minuto com 1 QR dinâmico e 5 estáticos"),
       "Subheadline do CTA final presente"
     );
 
     assert(
-      homePage.includes("Master Digital"),
-      "Menção institucional à Master Digital presente no Footer"
+      homePage.includes("Carlos Wagner Ferreira") && homePage.includes("51.876.968/0001-17"),
+      "Menção institucional a Carlos Wagner Ferreira e CNPJ 51.876.968/0001-17 presente no Footer"
     );
 
     assert(
-      homePage.includes("https://wa.me/5531985029353"),
-      "Link oficial de WhatsApp da Master Digital presente"
+      homePage.includes("qrmasterdigital@gmail.com") && homePage.includes("https://wa.me/5531985029353"),
+      "Canais oficiais (qrmasterdigital@gmail.com e WhatsApp) presentes no Footer"
     );
 
     assert(
@@ -356,8 +356,10 @@ async function runLandingPageTestSuite() {
   console.log("\n--- 12. PÁGINAS LEGAIS (/terms e /privacy) ---");
   {
     assert(
-      termsPage.includes("Termos de Uso") && termsPage.includes("Master Digital"),
-      "Página /terms existe e menciona os Termos de Uso da Master Digital"
+      termsPage.includes("Termos de Uso") &&
+        termsPage.includes("Carlos Wagner Ferreira") &&
+        termsPage.includes("51.876.968/0001-17"),
+      "Página /terms existe e menciona os Termos de Uso do titular Carlos Wagner Ferreira (CNPJ 51.876.968/0001-17)"
     );
 
     assert(

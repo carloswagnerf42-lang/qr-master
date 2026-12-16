@@ -7,6 +7,16 @@ import crypto from "crypto";
 export const OAUTH_STATE_COOKIE = "oauth_state";
 export const OAUTH_VERIFIER_COOKIE = "oauth_code_verifier";
 export const GOOGLE_LINK_COOKIE = "qrmaster_link_credential";
+export const OAUTH_NEXT_COOKIE = "qrmaster_oauth_next";
+
+export function sanitizeOAuthNextPath(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\") || /[\r\n]/.test(trimmed)) {
+    return null;
+  }
+  return trimmed.slice(0, 500);
+}
 
 export function getOAuthCookieDomain(hostname?: string): string | undefined {
   if (process.env.NODE_ENV !== "production") {

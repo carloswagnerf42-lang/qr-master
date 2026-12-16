@@ -7,19 +7,25 @@ interface GoogleSignInButtonProps {
   onError?: (error: string) => void;
   text?: "signin_with" | "signup_with" | "continue_with";
   disabled?: boolean;
+  nextPath?: string | null;
 }
 
 export function GoogleSignInButton({
   text = "continue_with",
   disabled = false,
+  nextPath,
 }: GoogleSignInButtonProps) {
   const [loading, setLoading] = useState(false);
+
+  const authHref = nextPath
+    ? `/api/auth/google?next=${encodeURIComponent(nextPath)}`
+    : "/api/auth/google";
 
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault();
     if (disabled || loading) return;
     setLoading(true);
-    window.location.href = "/api/auth/google";
+    window.location.href = authHref;
   };
 
   const buttonText =
@@ -31,10 +37,10 @@ export function GoogleSignInButton({
 
   return (
     <a
-      href="/api/auth/google"
+      href={authHref}
       onClick={handleClick}
       aria-disabled={disabled || loading}
-      className={`w-full py-2.5 px-4 rounded-xl bg-slate-800/80 hover:bg-slate-700/90 text-slate-100 font-semibold text-xs border border-slate-700/80 shadow-sm flex items-center justify-center gap-3 transition-all active:scale-[0.99] cursor-pointer select-none ${
+      className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-slate-800/80 hover:bg-slate-700/90 text-slate-100 font-semibold text-xs border border-slate-700/80 shadow-sm flex items-center justify-center gap-3 transition-all active:scale-[0.99] cursor-pointer select-none ${
         disabled || loading ? "opacity-50 pointer-events-none" : ""
       }`}
     >

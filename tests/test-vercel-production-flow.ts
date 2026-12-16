@@ -146,8 +146,9 @@ async function runProductionFlowTests() {
   };
 
   assert(can(freeUserCtx, "create_qr") === true, "Plano FREE pode criar QR Codes");
-  assert(can(freeUserCtx, "dynamic_qr") === false, "Plano FREE NÃO pode criar QR Dinâmico");
-  assert(can(freeUserCtx, "analytics") === false, "Plano FREE NÃO pode visualizar Analytics");
+  assert(can(freeUserCtx, "dynamic_qr") === true, "Plano FREE inclui 1 QR Dinâmico ativo");
+  assert(can(freeUserCtx, "analytics") === true, "Plano FREE inclui Analytics básico (total e horários)");
+  assert(can(freeUserCtx, "advanced_analytics") === false, "Plano FREE NÃO tem acesso a Analytics avançado (dispositivos/SO)");
   assert(can(freeUserCtx, "export_svg") === false, "Plano FREE NÃO pode exportar SVG");
 
   assert(can(proUserCtx, "dynamic_qr") === true, "Plano PRO pode criar QR Dinâmico");
