@@ -36,6 +36,7 @@ export interface SubscriptionDetails {
   lastPaymentId?: string | null;
   lastPaidAt?: Date | null;
   lastBillingCycle?: string | null;
+  lastAmountPaid?: number | null;
   currentPeriodStart?: Date;
   currentPeriodEnd: Date;
   cancelAtPeriodEnd?: boolean;
@@ -349,6 +350,7 @@ export async function getUserPlanAndUsage(userId: string): Promise<UserPlanConte
           lastPaymentId: true,
           lastPaidAt: true,
           lastBillingCycle: true,
+          lastAmountPaid: true,
           currentPeriodStart: true,
           currentPeriodEnd: true,
           cancelAtPeriodEnd: true,

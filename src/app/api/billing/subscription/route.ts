@@ -51,8 +51,14 @@ export async function GET(req: NextRequest) {
 
     const lastPaymentId = sub?.lastPaymentId || (sub?.gateway === "mercadopago" ? sub?.gatewaySubscriptionId : null) || null;
     const lastPaidAt = sub?.lastPaidAt ? new Date(sub.lastPaidAt) : null;
+    const subAllowsGuarantee = Boolean(
+      sub &&
+        sub.status !== "REFUNDED" &&
+        sub.status !== "CHARGED_BACK" &&
+        (sub.status === "ACTIVE" || sub.status === "CANCELED")
+    );
     const withinSevenDays = Boolean(
-      isActive &&
+      subAllowsGuarantee &&
         lastPaidAt &&
         Date.now() - lastPaidAt.getTime() <= SEVEN_DAYS_MS &&
         Date.now() - lastPaidAt.getTime() >= 0

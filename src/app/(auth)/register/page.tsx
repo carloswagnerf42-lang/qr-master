@@ -54,6 +54,7 @@ function RegisterForm() {
   const [company, setCompany] = useState("");
   const [phone, setPhone] = useState("");
   const [whatsappConsent, setWhatsappConsent] = useState(false);
+  const [whatsappRemindersEnabled, setWhatsappRemindersEnabled] = useState(false);
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [alreadyLoggedRedirecting, setAlreadyLoggedRedirecting] = useState(false);
@@ -100,6 +101,24 @@ function RegisterForm() {
 
   const planSummary = getSelectedPlanSummary(selectedPlan, selectedCycle);
   const postAuthDestination = getPostAuthDestination(selectedPlan, selectedCycle);
+
+  // Consulta capacidades públicas (ex: se lembretes automáticos via WhatsApp estão habilitados)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/plans", { cache: "no-store" });
+        if (!active || !res.ok) return;
+        const data = await res.json();
+        if (active && data?.capabilities) {
+          setWhatsappRemindersEnabled(Boolean(data.capabilities.whatsappRemindersEnabled));
+        }
+      } catch {}
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Se já estiver autenticado, pula o cadastro e leva direto para o checkout ou dashboard
   useEffect(() => {
@@ -166,7 +185,7 @@ function RegisterForm() {
           email,
           company,
           phone: phone.trim() || undefined,
-          whatsappConsent: phone.trim() ? whatsappConsent : false,
+          whatsappConsent: whatsappRemindersEnabled && phone.trim() ? whatsappConsent : false,
           password,
           utm,
         }),
@@ -411,7 +430,7 @@ function RegisterForm() {
             </div>
           </div>
 
-          {phone.trim().length > 0 && (
+          {whatsappRemindersEnabled && phone.trim().length > 0 && (
             <label className="flex items-start gap-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3 cursor-pointer">
               <input
                 type="checkbox"

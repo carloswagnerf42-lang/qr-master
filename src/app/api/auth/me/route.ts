@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { getUserPlanAndUsage, can } from "@/lib/permissions";
 import { cleanupReplacedManagedFile } from "@/lib/storage-lifecycle";
 import { isSafeImageUrl } from "@/lib/dynamic-redirect";
+import { isWhatsappReminderConfigured } from "@/lib/subscription-reminders";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -70,6 +71,9 @@ export async function GET() {
         export_pdf: can(userContext, "export_pdf"),
         customLogo: can(userContext, "custom_logo"),
         campaigns: can(userContext, "campaigns"),
+      },
+      capabilities: {
+        whatsappRemindersEnabled: isWhatsappReminderConfigured(),
       },
     },
     {
@@ -198,8 +202,9 @@ export async function PATCH(req: NextRequest) {
         settingsData.analyticsConsent = settings.analyticsConsent;
       }
       if (typeof settings.whatsappConsent === "boolean") {
-        settingsData.whatsappConsent = settings.whatsappConsent;
-        settingsData.whatsappConsentAt = settings.whatsappConsent ? new Date() : null;
+        const allowWhatsapp = isWhatsappReminderConfigured() && settings.whatsappConsent;
+        settingsData.whatsappConsent = allowWhatsapp;
+        settingsData.whatsappConsentAt = allowWhatsapp ? new Date() : null;
       }
       if (typeof settings.dataRetentionDays === "number") {
         settingsData.dataRetentionDays = settings.dataRetentionDays;

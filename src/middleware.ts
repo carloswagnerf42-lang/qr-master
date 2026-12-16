@@ -7,8 +7,8 @@ export function middleware(req: NextRequest) {
   const host = hostHeader.split(":")[0].toLowerCase().trim();
   const { pathname, search } = req.nextUrl;
 
-  // Preserva webhooks externos sem redirecionamento para evitar rejeição de gateways
-  if (pathname.startsWith("/api/webhooks/")) {
+  // Preserva todas as rotas de API sem redirecionamento 308 (webhooks, cron, auth, endpoints internos)
+  if (pathname === "/api" || pathname.startsWith("/api/")) {
     return NextResponse.next();
   }
 

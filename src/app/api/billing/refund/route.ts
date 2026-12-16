@@ -6,14 +6,20 @@ import {
   sendRefundRequestConfirmationEmail,
   sendRefundRequestAdminAlertEmail,
 } from "@/lib/email";
+import {
+  resolveRealAmountPaid,
+  serializeRefundConflictPublic,
+  serializeRefundRequestPublic,
+} from "@/lib/refund-helpers";
 
 export const dynamic = "force-dynamic";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const REFUNDABLE_SUBSCRIPTION_STATUSES = new Set(["ACTIVE", "CANCELED"]);
 
 /**
  * GET /api/billing/refund
- * Lista o histórico de pedidos de reembolso do usuário autenticado.
+ * Lista o histórico de pedidos de reembolso do usuário autenticado (sem adminNotes).
  */
 export async function GET(req: NextRequest) {
   try {
@@ -25,6 +31,16 @@ export async function GET(req: NextRequest) {
     const requests = await prisma.refundRequest.findMany({
       where: { userId: session.id },
       orderBy: { requestedAt: "desc" },
+      select: {
+        id: true,
+        paymentId: true,
+        planName: true,
+        amountPaid: true,
+        status: true,
+        paidAt: true,
+        requestedAt: true,
+        processedAt: true,
+      },
     });
 
     return NextResponse.json({ success: true, requests });
@@ -36,7 +52,7 @@ export async function GET(req: NextRequest) {
 
 /**
  * POST /api/billing/refund
- * Registra pedido formal de reembolso dentro da garantia de 7 dias.
+ * Registra pedido formal de reembolso dentro da garantia de 7 dias (assinatura ativa ou cancelada).
  * Execução manual pelo responsável no Mercado Pago em até 2 dias úteis;
  * não chama API de reembolso nem aplica downgrade automático antes da confirmação do estorno.
  */
@@ -69,15 +85,22 @@ export async function POST(req: NextRequest) {
 
     if (!user || !user.subscription) {
       return NextResponse.json(
-        { error: "Nenhuma assinatura paga ativa encontrada para reembolso." },
+        { error: "Nenhuma assinatura paga encontrada para reembolso." },
         { status: 400 }
       );
     }
 
     const sub = user.subscription;
-    if (sub.status !== "ACTIVE") {
+    if (sub.status === "REFUNDED" || sub.status === "CHARGED_BACK") {
       return NextResponse.json(
-        { error: "Apenas assinaturas pagas ativas podem solicitar reembolso pela garantia de 7 dias." },
+        { error: "O pagamento desta assinatura já foi estornado ou contestado." },
+        { status: 400 }
+      );
+    }
+
+    if (!REFUNDABLE_SUBSCRIPTION_STATUSES.has(sub.status)) {
+      return NextResponse.json(
+        { error: "Somente assinaturas pagas (ativas ou canceladas dentro de 7 dias) são elegíveis à garantia." },
         { status: 400 }
       );
     }
@@ -119,9 +142,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Bloqueia solicitação duplicada para o mesmo pagamento
+    // Bloqueia solicitação duplicada para o mesmo pagamento (nunca retorna reason ou adminNotes)
     const existing = await prisma.refundRequest.findUnique({
       where: { paymentId },
+      select: {
+        id: true,
+        paymentId: true,
+        status: true,
+        requestedAt: true,
+        processedAt: true,
+      },
     });
 
     if (existing) {
@@ -129,16 +159,20 @@ export async function POST(req: NextRequest) {
         {
           error: "Já existe uma solicitação de reembolso registrada para este pagamento.",
           code: "REFUND_ALREADY_REQUESTED",
-          request: existing,
+          request: serializeRefundConflictPublic(existing),
         },
         { status: 409 }
       );
     }
 
-    const isYearly = sub.lastBillingCycle === "year";
-    const amountPaid = isYearly
-      ? Number(sub.plan.priceYear || 0)
-      : Number(sub.plan.priceMonth || 0);
+    const amountPaid = await resolveRealAmountPaid({
+      gateway: sub.gateway,
+      paymentId,
+      storedAmountPaid: sub.lastAmountPaid,
+      lastBillingCycle: sub.lastBillingCycle,
+      planPriceMonth: sub.plan.priceMonth,
+      planPriceYear: sub.plan.priceYear,
+    });
 
     const requestedAt = new Date();
     const created = await prisma.$transaction(async (tx) => {
@@ -168,7 +202,6 @@ export async function POST(req: NextRequest) {
       return reqRecord;
     });
 
-    // Envia confirmação ao cliente e alerta ao responsável (não bloqueia em caso de fallback)
     await Promise.allSettled([
       sendRefundRequestConfirmationEmail({
         to: user.email,
@@ -195,7 +228,7 @@ export async function POST(req: NextRequest) {
         success: true,
         message:
           "Solicitação registrada com sucesso. Confira seu e-mail; o reembolso será processado manualmente no Mercado Pago em até 2 dias úteis.",
-        request: created,
+        request: serializeRefundRequestPublic(created),
       },
       { status: 201 }
     );

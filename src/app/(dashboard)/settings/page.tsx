@@ -125,7 +125,7 @@ function SettingsContent() {
     lastPaymentId: string | null;
     lastPaidAt: string | null;
     deadlineAt: string | null;
-    latestRequest: { id: string; status: string; createdAt: string } | null;
+    latestRequest: { id: string; status: string; requestedAt?: string; createdAt?: string } | null;
   } | null>(null);
   const [showRefundForm, setShowRefundForm] = useState(false);
   const [refundReason, setRefundReason] = useState("");
@@ -168,6 +168,7 @@ function SettingsContent() {
   const [notifyWeekly, setNotifyWeekly] = useState(true);
   const [notifyLimits, setNotifyLimits] = useState(true);
   const [whatsappConsent, setWhatsappConsent] = useState(false);
+  const [whatsappRemindersEnabled, setWhatsappRemindersEnabled] = useState(false);
   const [retentionDays, setRetentionDays] = useState(365);
   const [consent, setConsent] = useState(true);
   const [language, setLanguage] = useState("pt-BR");
@@ -208,6 +209,9 @@ function SettingsContent() {
           }
           if (data.usage) {
             setUsage(data.usage);
+          }
+          if (data.capabilities) {
+            setWhatsappRemindersEnabled(Boolean(data.capabilities.whatsappRemindersEnabled));
           }
 
           // Popula preferências reais do UserSettings
@@ -723,7 +727,7 @@ function SettingsContent() {
             notifyNewScans: notifyScans,
             notifyWeeklyReport: notifyWeekly,
             notifyLimitAlert: notifyLimits,
-            whatsappConsent,
+            ...(whatsappRemindersEnabled ? { whatsappConsent } : {}),
           },
         }),
       });
@@ -1179,20 +1183,22 @@ function SettingsContent() {
                   />
                 </label>
 
-                <label className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs font-medium cursor-pointer gap-3">
-                  <div>
-                    <p className="font-semibold text-slate-800 dark:text-slate-200">Avisos de Vencimento no WhatsApp</p>
-                    <p className="text-slate-400">
-                      Autorizo receber avisos em 7, 3, 1 e 0 dias antes do vencimento pelo WhatsApp cadastrado ({userPhone || "informe na aba Conta"}). Sem renovação automática.
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={whatsappConsent}
-                    onChange={(e) => setWhatsappConsent(e.target.checked)}
-                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 shrink-0"
-                  />
-                </label>
+                {whatsappRemindersEnabled && (
+                  <label className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs font-medium cursor-pointer gap-3">
+                    <div>
+                      <p className="font-semibold text-slate-800 dark:text-slate-200">Avisos de Vencimento no WhatsApp</p>
+                      <p className="text-slate-400">
+                        Autorizo receber avisos em 7, 3, 1 e 0 dias antes do vencimento pelo WhatsApp cadastrado ({userPhone || "informe na aba Conta"}). Sem renovação automática.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={whatsappConsent}
+                      onChange={(e) => setWhatsappConsent(e.target.checked)}
+                      className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 shrink-0"
+                    />
+                  </label>
+                )}
               </div>
 
               <div className="pt-2">
@@ -1898,7 +1904,7 @@ function SettingsContent() {
                   {refundInfo.latestRequest ? (
                     <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                       Sua solicitação para este pagamento foi registrada em{" "}
-                      {new Date(refundInfo.latestRequest.createdAt).toLocaleDateString("pt-BR")}. A conferência e devolução no Mercado Pago são executadas em até <strong>2 dias úteis</strong>; o retorno ao plano FREE ocorre após a confirmação do reembolso.
+                      {new Date(refundInfo.latestRequest.requestedAt || refundInfo.latestRequest.createdAt || Date.now()).toLocaleDateString("pt-BR")}. A conferência e devolução no Mercado Pago são executadas em até <strong>2 dias úteis</strong>; o retorno ao plano FREE ocorre após a confirmação do reembolso.
                     </p>
                   ) : refundInfo.eligible ? (
                     <div className="space-y-3 pt-1">

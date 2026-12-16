@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { hashPassword, createAuthenticatedSessionToken, setSessionCookie } from "@/lib/auth";
 import { getClientIp, checkRateLimit, createRateLimitResponse } from "@/lib/rate-limit";
+import { isWhatsappReminderConfigured } from "@/lib/subscription-reminders";
 
 export async function POST(req: NextRequest) {
   try {
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
     const passwordHash = await hashPassword(password);
     const cleanUtm = (v: unknown) =>
       typeof v === "string" && v.trim().length > 0 ? v.trim().slice(0, 120) : null;
-    const hasWhatsappConsent = whatsappConsent === true;
+    const hasWhatsappConsent = isWhatsappReminderConfigured() && whatsappConsent === true;
 
     const user = await prisma.user.create({
       data: {

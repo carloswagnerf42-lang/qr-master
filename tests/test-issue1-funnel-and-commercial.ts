@@ -29,7 +29,15 @@ import {
   parsePlanCode,
 } from "../src/lib/plan-catalog";
 import { REASON_CONFIG } from "../src/components/UpgradeModal";
-import { resolveExpirationReminderStage } from "../src/lib/subscription-reminders";
+import {
+  isWhatsappReminderConfigured,
+  resolveExpirationReminderStage,
+  runSubscriptionRemindersCycle,
+} from "../src/lib/subscription-reminders";
+import {
+  resolveRealAmountPaid,
+  serializeRefundConflictPublic,
+} from "../src/lib/refund-helpers";
 
 let passed = 0;
 let failed = 0;
@@ -82,6 +90,14 @@ async function runIssue1Tests() {
     });
     const resWebhook = middleware(reqWebhook);
     assert(resWebhook.status === 200, "Webhook Mercado Pago em /api/webhooks/* não sofre redirect 308");
+
+    for (const apiPath of ["/api/cron/subscription-reminders", "/api/qr", "/api/auth/callback/google", "/api/billing/refund"]) {
+      const reqApi = new NextRequest(`https://qrmasterpro.vercel.app${apiPath}`, {
+        headers: { host: "qrmasterpro.vercel.app" },
+      });
+      const resApi = middleware(reqApi);
+      assert(resApi.status === 200, `Rota ${apiPath} excluída do redirect 308`);
+    }
 
     const reqCanonical = new NextRequest("https://qrmasterdigital.com/", {
       headers: { host: "qrmasterdigital.com" },
@@ -293,19 +309,73 @@ async function runIssue1Tests() {
     assert(
       refundApiSource.includes("SEVEN_DAYS_MS") &&
         refundApiSource.includes("status: 409") &&
-        !refundApiSource.includes("/v1/payments/") &&
+        refundApiSource.includes("REFUNDABLE_SUBSCRIPTION_STATUSES") &&
+        refundApiSource.includes('"CANCELED"') &&
+        refundApiSource.includes("serializeRefundConflictPublic") &&
+        refundApiSource.includes("resolveRealAmountPaid") &&
         refundApiSource.includes("sendRefundRequestAdminAlertEmail"),
-      "API de Garantia de 7 dias valida prazo, bloqueia duplicidade (409), notifica e-mail e NÃO estorna automaticamente via API do MP"
+      "API de Garantia de 7 dias aceita ACTIVE e CANCELED, resolve valor real, omite reason/adminNotes no 409 e não estorna via MP"
+    );
+
+    // Garantia 7 dias: valor real pago & sanitização do conflito 409
+    const paidFromSub = await resolveRealAmountPaid({
+      gateway: "mercadopago",
+      paymentId: "pay_123",
+      storedAmountPaid: 89.1,
+      lastBillingCycle: "year",
+      planPriceMonth: 19.9,
+      planPriceYear: 99,
+    });
+    assert(paidFromSub === 89.1, "resolveRealAmountPaid prioriza lastAmountPaid real (R$ 89,10) ao invés do preço de tabela");
+
+    const paidFromMpGet = await resolveRealAmountPaid({
+      gateway: "mercadopago",
+      paymentId: "pay_456",
+      storedAmountPaid: null,
+      lastBillingCycle: "year",
+      planPriceMonth: 19.9,
+      planPriceYear: 99,
+      fetchPaymentAmount: async () => 94.5,
+    });
+    assert(paidFromMpGet === 94.5, "resolveRealAmountPaid consulta MP GET se lastAmountPaid estiver ausente");
+
+    const conflictObj = serializeRefundConflictPublic({
+      id: "ref_1",
+      paymentId: "pay_789",
+      status: "PENDING",
+      requestedAt: new Date("2026-07-01T12:00:00Z"),
+      processedAt: null,
+      reason: "motivo privado",
+      adminNotes: "nota interna admin",
+      userId: "usr_secret",
+    } as any);
+    assert(
+      (conflictObj as any).reason === undefined &&
+        (conflictObj as any).adminNotes === undefined &&
+        (conflictObj as any).userId === undefined &&
+        conflictObj.status === "PENDING",
+      "Conflito 409 omite reason, adminNotes e userId"
     );
 
     const cronSource = fs.readFileSync(path.join(root, "src/app/api/cron/subscription-reminders/route.ts"), "utf-8");
     const remindersHelperSource = fs.readFileSync(path.join(root, "src/lib/subscription-reminders.ts"), "utf-8");
+    const vercelJson = JSON.parse(fs.readFileSync(path.join(root, "vercel.json"), "utf-8"));
     assert(
       cronSource.includes("CRON_SECRET") &&
+        cronSource.includes("export async function GET") &&
+        cronSource.includes("export async function POST") &&
         remindersHelperSource.includes("[7, 3, 1, 0]") &&
-        cronSource.includes("whatsappConsent"),
-      "Cron de vencimentos exige CRON_SECRET, trata etapas 7/3/1/0 dias e verifica consentimento de WhatsApp"
+        remindersHelperSource.includes("whatsappConsent") &&
+        Array.isArray(vercelJson.crons) &&
+        vercelJson.crons.some((c: any) => c.path === "/api/cron/subscription-reminders"),
+      "Cron exporta GET/POST com CRON_SECRET e está agendado em vercel.json"
     );
+
+    // Sem provedor WhatsApp configurado no ambiente de teste -> capability desabilitada
+    const prevWpEnv = process.env.WHATSAPP_REMINDER_WEBHOOK_URL;
+    delete process.env.WHATSAPP_REMINDER_WEBHOOK_URL;
+    assert(isWhatsappReminderConfigured() === false, "WhatsApp consent permanece desabilitado sem WHATSAPP_REMINDER_WEBHOOK_URL");
+    if (prevWpEnv !== undefined) process.env.WHATSAPP_REMINDER_WEBHOOK_URL = prevWpEnv;
 
     const periodEnd = new Date("2026-07-15T15:00:00Z");
     assert(resolveExpirationReminderStage(new Date("2026-07-08T14:00:00Z"), periodEnd) === 7, "Lembrete 7 dias antes");
@@ -313,6 +383,106 @@ async function runIssue1Tests() {
     assert(resolveExpirationReminderStage(new Date("2026-07-14T14:00:00Z"), periodEnd) === 1, "Lembrete 1 dia antes");
     assert(resolveExpirationReminderStage(new Date("2026-07-15T14:00:00Z"), periodEnd) === 0, "Lembrete no dia (0)");
     assert(resolveExpirationReminderStage(new Date("2026-07-10T14:00:00Z"), periodEnd) === null, "Dia 5 fora da régua não dispara");
+
+    // Teste de falha de e-mail + retry + reivindicação atômica concorrente
+    const activeClaims = new Set<string>();
+    const committedStages: string[] = [];
+    let emailAttemptCount = 0;
+    const mockCandidate = {
+      id: "sub_cron_1",
+      userId: "usr_cron_1",
+      currentPeriodEnd: periodEnd,
+      reminderStagesSent: "",
+      reminderPeriodRef: null,
+      plan: { name: "PRO", displayName: "Plano PRO" },
+      user: { email: "cliente@teste.com", name: "Cliente", phone: null, settings: { whatsappConsent: false } },
+    };
+
+    // Tentativa 1: falha no envio -> libera claim, NÃO marca estágio como enviado
+    const failRun = await runSubscriptionRemindersCycle({
+      now: new Date("2026-07-08T14:00:00Z"),
+      renewUrl: "https://qrmasterdigital.com/settings?tab=plan",
+      fetchDueSubscriptions: async () => [mockCandidate],
+      releaseStaleClaim: async () => {},
+      acquireStageClaim: async (k) => {
+        if (activeClaims.has(k)) return false;
+        activeClaims.add(k);
+        return true;
+      },
+      releaseStageClaim: async (k) => {
+        activeClaims.delete(k);
+      },
+      sendEmail: async () => {
+        emailAttemptCount++;
+        return { success: false, error: "SMTP timeout", mode: "resend" };
+      },
+      commitStageSent: async ({ stage }) => {
+        committedStages.push(String(stage));
+      },
+    });
+    assert(
+      failRun.failedEmails === 1 &&
+        failRun.sentEmails === 0 &&
+        committedStages.length === 0 &&
+        activeClaims.size === 0,
+      "Falha no envio de e-mail libera claim e NÃO marca estágio como enviado"
+    );
+
+    // Tentativa 2 (retry) + execução concorrente simultânea
+    const [retryRunA, concurrentRunB] = await Promise.all([
+      runSubscriptionRemindersCycle({
+        now: new Date("2026-07-08T14:00:00Z"),
+        renewUrl: "https://qrmasterdigital.com/settings?tab=plan",
+        fetchDueSubscriptions: async () => [mockCandidate],
+        releaseStaleClaim: async () => {},
+        acquireStageClaim: async (k) => {
+          if (activeClaims.has(k)) return false;
+          activeClaims.add(k);
+          return true;
+        },
+        releaseStageClaim: async (k) => {
+          activeClaims.delete(k);
+        },
+        sendEmail: async () => {
+          emailAttemptCount++;
+          await new Promise((r) => setTimeout(r, 25));
+          return { success: true, mode: "resend" };
+        },
+        commitStageSent: async ({ stage }) => {
+          committedStages.push(String(stage));
+        },
+      }),
+      runSubscriptionRemindersCycle({
+        now: new Date("2026-07-08T14:00:00Z"),
+        renewUrl: "https://qrmasterdigital.com/settings?tab=plan",
+        fetchDueSubscriptions: async () => [mockCandidate],
+        releaseStaleClaim: async () => {},
+        acquireStageClaim: async (k) => {
+          if (activeClaims.has(k)) return false;
+          activeClaims.add(k);
+          return true;
+        },
+        releaseStageClaim: async (k) => {
+          activeClaims.delete(k);
+        },
+        sendEmail: async () => {
+          emailAttemptCount++;
+          return { success: true, mode: "resend" };
+        },
+        commitStageSent: async ({ stage }) => {
+          committedStages.push(String(stage));
+        },
+      }),
+    ]);
+
+    assert(
+      retryRunA.sentEmails + concurrentRunB.sentEmails === 1 &&
+        retryRunA.skipped + concurrentRunB.skipped === 1 &&
+        committedStages.length === 1 &&
+        committedStages[0] === "7" &&
+        emailAttemptCount === 2,
+      "Retry envia após falha anterior e reivindicação atômica impede duplicidade em execução concorrente"
+    );
   }
 
   console.log("\n=================================================================");

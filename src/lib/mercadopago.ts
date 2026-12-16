@@ -721,6 +721,9 @@ export async function processMercadoPagoNotification(
         // Upsert de assinatura ativa com período exato
         // Mercado Pago não utiliza gatewayCustomerId, evitando colisão com a constraint única
         const paidAt = payment.date_approved ? new Date(payment.date_approved) : now;
+        const rawPaidAmount = Number(payment.transaction_amount);
+        const amountPaidValue =
+          Number.isFinite(rawPaidAmount) && rawPaidAmount > 0 ? rawPaidAmount : expectedPrice;
         await tx.subscription.upsert({
           where: { userId },
           create: {
@@ -732,6 +735,7 @@ export async function processMercadoPagoNotification(
             lastPaymentId: pid,
             lastPaidAt: paidAt,
             lastBillingCycle: isYearly ? "year" : "month",
+            lastAmountPaid: amountPaidValue,
             reminderStagesSent: "",
             reminderPeriodRef: periodEnd,
             status: "ACTIVE",
@@ -746,6 +750,7 @@ export async function processMercadoPagoNotification(
             lastPaymentId: pid,
             lastPaidAt: paidAt,
             lastBillingCycle: isYearly ? "year" : "month",
+            lastAmountPaid: amountPaidValue,
             reminderStagesSent: "",
             reminderPeriodRef: periodEnd,
             status: "ACTIVE",

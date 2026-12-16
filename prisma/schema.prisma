@@ -96,6 +96,7 @@ model Subscription {
   lastPaymentId         String?
   lastPaidAt            DateTime?
   lastBillingCycle      String?   // month, year
+  lastAmountPaid        Float?
   reminderStagesSent    String    @default("") // Ex: "7,3,1,0" para o ciclo vigente
   reminderPeriodRef     DateTime? // Referência de currentPeriodEnd dos lembretes enviados
   currentPeriodStart    DateTime  @default(now())
