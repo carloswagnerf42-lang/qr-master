@@ -82,6 +82,15 @@ export default function MyQRsPage() {
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [editError, setEditError] = useState("");
   const [permissions, setPermissions] = useState<Record<string, boolean>>({});
+  const [planInfo, setPlanInfo] = useState<{
+    name: string;
+    maxQRCodes: number;
+    maxDynamicQRs: number | null;
+    activeStaticCount: number;
+    activeDynamicCount: number;
+    resolvedFreeDynamicQrId: string | null;
+  } | null>(null);
+  const [selectingFreeDynamicId, setSelectingFreeDynamicId] = useState<string | null>(null);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [upgradeReason, setUpgradeReason] = useState<UpgradeReason>("SVG_EXPORT");
 
@@ -119,6 +128,9 @@ export default function MyQRsPage() {
         setQrs(data.qrCodes || []);
         setTotalPages(data.pagination.totalPages || 1);
         setTotalCount(data.pagination.total || 0);
+        if (data.planInfo) {
+          setPlanInfo(data.planInfo);
+        }
       }
     } catch (err) {
       console.error("Erro ao carregar lista de QR Codes:", err);
@@ -308,6 +320,29 @@ export default function MyQRsPage() {
     toast.success("Link copiado!", "URL copiada para a área de transferência.");
   };
 
+  const handleSelectFreeDynamic = async (qrCodeId: string) => {
+    setSelectingFreeDynamicId(qrCodeId);
+    try {
+      const res = await fetch("/api/qr/free-dynamic", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ qrCodeId }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toast.success("QR Dinâmico ativo atualizado", "Este código agora ocupa sua vaga gratuita ativa.");
+        await loadQRs();
+        refreshQuota();
+      } else {
+        toast.error("Não foi possível atualizar", data.error || "Tente novamente.");
+      }
+    } catch {
+      toast.error("Erro de conexão", "Falha ao atualizar sua escolha de QR dinâmico.");
+    } finally {
+      setSelectingFreeDynamicId(null);
+    }
+  };
+
   return (
     <div>
       <Header
@@ -414,6 +449,26 @@ export default function MyQRsPage() {
           </div>
         </div>
 
+        {/* Aviso para contas FREE com mais de 1 QR dinâmico após downgrade */}
+        {planInfo?.name === "FREE" && planInfo.activeDynamicCount > 1 && (
+          <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1 text-xs">
+              <p className="font-bold text-amber-900 dark:text-amber-200">
+                Você possui {planInfo.activeDynamicCount} QR Codes dinâmicos no acervo (limite gratuito: 1 ativo).
+              </p>
+              <p className="text-amber-800 dark:text-amber-300/90 leading-relaxed">
+                O código selecionado continua ativo gratuitamente. Os demais permanecem pausados em tela neutra sem perder seus links nem histórico, podendo ser reativados ao trocar a escolha abaixo ou fazer upgrade para o PRO.
+              </p>
+            </div>
+            <Link
+              href="/settings?tab=plan"
+              className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shrink-0 text-center"
+            >
+              Reativar todos no PRO
+            </Link>
+          </div>
+        )}
+
         {/* Tabela de QR Codes (Section 21) */}
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
           {loading ? (
@@ -508,6 +563,17 @@ export default function MyQRsPage() {
                                   DINÂMICO
                                 </span>
                               )}
+                              {qr.isDynamic && planInfo?.name === "FREE" && planInfo.resolvedFreeDynamicQrId && (
+                                planInfo.resolvedFreeDynamicQrId === qr.id ? (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
+                                    ATIVO GRÁTIS
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                                    PAUSADO PELO PLANO
+                                  </span>
+                                )
+                              )}
                             </div>
                             <div className="text-[11px] text-slate-400 font-mono truncate mt-0.5 flex items-center gap-1.5">
                               {qr.isDynamic && qr.shortCode ? (
@@ -564,10 +630,20 @@ export default function MyQRsPage() {
                               className="flex items-center gap-1.5 text-xs font-semibold"
                             >
                               {qr.status === "ACTIVE" ? (
-                                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                                  Ativo
-                                </span>
+                                qr.isDynamic &&
+                                planInfo?.name === "FREE" &&
+                                planInfo.resolvedFreeDynamicQrId &&
+                                planInfo.resolvedFreeDynamicQrId !== qr.id ? (
+                                  <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                                    Pausado (plano)
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                                    Ativo
+                                  </span>
+                                )
                               ) : (
                                 <span className="inline-flex items-center gap-1 text-slate-400">
                                   <span className="w-2 h-2 rounded-full bg-slate-400" />
@@ -575,6 +651,19 @@ export default function MyQRsPage() {
                                 </span>
                               )}
                             </button>
+                            {qr.isDynamic &&
+                              planInfo?.name === "FREE" &&
+                              planInfo.resolvedFreeDynamicQrId &&
+                              planInfo.resolvedFreeDynamicQrId !== qr.id && (
+                                <button
+                                  type="button"
+                                  disabled={selectingFreeDynamicId === qr.id}
+                                  onClick={() => handleSelectFreeDynamic(qr.id)}
+                                  className="mt-1 block text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50"
+                                >
+                                  {selectingFreeDynamicId === qr.id ? "Salvando..." : "Manter este ativo"}
+                                </button>
+                              )}
                           </td>
 
                           {/* Criado em */}
@@ -698,6 +787,17 @@ export default function MyQRsPage() {
                                 ESTÁTICO
                               </span>
                             )}
+                            {qr.isDynamic && planInfo?.name === "FREE" && planInfo.resolvedFreeDynamicQrId && (
+                              planInfo.resolvedFreeDynamicQrId === qr.id ? (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shrink-0">
+                                  ATIVO GRÁTIS
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                                  PAUSADO (PLANO)
+                                </span>
+                              )
+                            )}
                           </div>
 
                           <div className="text-[11px] text-slate-400 font-mono truncate mt-0.5">
@@ -759,6 +859,21 @@ export default function MyQRsPage() {
                       </div>
 
                       {/* Barra de Ações Táteis: Editar + 4 Botões Secundários */}
+                      {qr.isDynamic &&
+                        planInfo?.name === "FREE" &&
+                        planInfo.resolvedFreeDynamicQrId &&
+                        planInfo.resolvedFreeDynamicQrId !== qr.id && (
+                          <button
+                            type="button"
+                            disabled={selectingFreeDynamicId === qr.id}
+                            onClick={() => handleSelectFreeDynamic(qr.id)}
+                            className="w-full py-2 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-bold transition-colors disabled:opacity-50"
+                          >
+                            {selectingFreeDynamicId === qr.id
+                              ? "Atualizando..."
+                              : "Manter este como meu dinâmico gratuito"}
+                          </button>
+                        )}
                       <div className="flex items-center gap-1.5 pt-1">
                         {/* Botão Primário: Editar */}
                         <button

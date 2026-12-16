@@ -16,6 +16,7 @@ export async function GET() {
         priceYear: true,
         maxQRCodes: true,
         maxQRCodesYear: true,
+        maxDynamicQRs: true,
         dynamicQRs: true,
         analytics: true,
         exportSvg: true,

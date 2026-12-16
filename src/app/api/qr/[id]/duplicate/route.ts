@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { getUserPlanAndUsage, checkPermission } from "@/lib/permissions";
+import { getUserPlanAndUsage, checkPermission, checkQrCreationAllowance } from "@/lib/permissions";
 import { generateUniqueShortCode } from "@/lib/short-code";
 
 export async function POST(
@@ -24,7 +24,7 @@ export async function POST(
     const userContext = await getUserPlanAndUsage(session.id);
     if (!userContext) return NextResponse.json({ error: "Usuário não encontrado" }, { status: 404 });
 
-    const canCreate = checkPermission(userContext, "create_qr");
+    const canCreate = checkQrCreationAllowance(userContext, original.isDynamic);
     if (!canCreate.allowed) {
       return NextResponse.json(
         {
@@ -60,30 +60,56 @@ export async function POST(
       }
 
       if (userContext.role !== "ADMIN") {
-        const currentMonthStart = userContext.currentMonthStart || new Date();
-        const currentCount = await tx.qRCodeCreationUsage.count({
-          where: {
-            userId: session.id,
-            createdAt: {
-              gte: currentMonthStart,
+        if (userContext.plan?.name === "FREE") {
+          const activeSlotCount = await tx.qRCode.count({
+            where: {
+              userId: session.id,
+              isDynamic: original.isDynamic,
+              deletedAt: null,
             },
-          },
-        });
+          });
+          const slotLimit = original.isDynamic
+            ? (userContext.maxDynamicQRs ?? userContext.plan?.maxDynamicQRs ?? 1)
+            : (userContext.maxStaticQRs ?? userContext.plan?.maxQRCodes ?? 5);
 
-        const effectiveLimit = userContext.currentMonthLimit ?? userContext.plan?.maxQRCodes ?? 5;
-        if (currentCount >= effectiveLimit) {
-          const resetDateStr = userContext.currentMonthEnd
-            ? new Date(userContext.currentMonthEnd).toLocaleDateString("pt-BR")
-            : "o próximo ciclo";
+          if (activeSlotCount >= slotLimit) {
+            const reason = original.isDynamic
+              ? `O plano FREE inclui ${slotLimit} QR Code dinâmico ativo. Exclua o atual para liberar a vaga ou faça upgrade para o plano PRO.`
+              : `Você atingiu o limite de ${slotLimit} QR Codes estáticos ativos do plano FREE. Exclua um código estático para liberar uma vaga ou faça upgrade para o plano PRO.`;
+            const limitErr: any = new Error(reason);
+            limitErr.code = "LIMIT_REACHED";
+            limitErr.status = 403;
+            limitErr.limit = slotLimit;
+            limitErr.current = activeSlotCount;
+            limitErr.requiredPlan = "PRO";
+            throw limitErr;
+          }
+        } else {
+          const currentMonthStart = userContext.currentMonthStart || new Date();
+          const currentCount = await tx.qRCodeCreationUsage.count({
+            where: {
+              userId: session.id,
+              createdAt: {
+                gte: currentMonthStart,
+              },
+            },
+          });
 
-          const reason = `Você atingiu o limite de ${effectiveLimit} criações do plano ${userContext.plan?.name || "FREE"} neste ciclo. Sua cota renova em ${resetDateStr}.`;
-          const limitErr: any = new Error(reason);
-          limitErr.code = "LIMIT_REACHED";
-          limitErr.status = 403;
-          limitErr.limit = effectiveLimit;
-          limitErr.current = currentCount;
-          limitErr.requiredPlan = userContext.plan?.name === "FREE" ? "PRO" : "BUSINESS";
-          throw limitErr;
+          const effectiveLimit = userContext.currentMonthLimit ?? userContext.plan?.maxQRCodes ?? 5;
+          if (currentCount >= effectiveLimit) {
+            const resetDateStr = userContext.currentMonthEnd
+              ? new Date(userContext.currentMonthEnd).toLocaleDateString("pt-BR")
+              : "o próximo ciclo";
+
+            const reason = `Você atingiu o limite de ${effectiveLimit} criações do plano ${userContext.plan?.name || "FREE"} neste ciclo. Sua cota renova em ${resetDateStr}.`;
+            const limitErr: any = new Error(reason);
+            limitErr.code = "LIMIT_REACHED";
+            limitErr.status = 403;
+            limitErr.limit = effectiveLimit;
+            limitErr.current = currentCount;
+            limitErr.requiredPlan = userContext.plan?.name === "FREE" ? "PRO" : "BUSINESS";
+            throw limitErr;
+          }
         }
       }
 

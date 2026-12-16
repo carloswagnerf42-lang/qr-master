@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { QRCodeRenderer } from "@/components/qr/QRCodeRenderer";
-import { Zap, RefreshCw, CheckCircle2, ArrowRight, ExternalLink } from "lucide-react";
+import { Zap, RefreshCw, CheckCircle2, ExternalLink } from "lucide-react";
 
 const DEMO_PRESETS = [
   {
@@ -28,12 +28,18 @@ export function HeroDemo() {
   const [activePresetIndex, setActivePresetIndex] = useState(0);
   const [selectedColor, setSelectedColor] = useState("#0084FF");
   const [justSwitched, setJustSwitched] = useState(false);
+  const [hasSimulated, setHasSimulated] = useState(false);
 
   const activePreset = DEMO_PRESETS[activePresetIndex];
+  const isSwitchedToSecond = activePresetIndex === 1;
 
   const handleSwitchDestination = () => {
     setActivePresetIndex((prev) => (prev === 0 ? 1 : 0));
+    setHasSimulated(true);
     setJustSwitched(true);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("qrmaster:engagement"));
+    }
     setTimeout(() => setJustSwitched(false), 2000);
   };
 
@@ -83,30 +89,41 @@ export function HeroDemo() {
             />
           </div>
 
-          {/* Color Selector */}
-          <div className="flex items-center gap-2.5 pt-1">
-            <span className="text-[11px] font-medium text-slate-400">Cor do QR:</span>
-            <div className="flex items-center gap-1.5">
+          {/* Color Selector (44x44px touch targets) */}
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <span className="text-xs font-medium text-slate-300">Cor do QR:</span>
+            <div className="flex items-center gap-1">
               {COLOR_OPTIONS.map((c) => (
                 <button
                   key={c.name}
                   type="button"
-                  onClick={() => setSelectedColor(c.value)}
+                  onClick={() => {
+                    setSelectedColor(c.value);
+                    if (typeof window !== "undefined") {
+                      window.dispatchEvent(new CustomEvent("qrmaster:engagement"));
+                    }
+                  }}
                   title={c.name}
-                  className={`w-6 h-6 rounded-full border-2 transition-transform ${
-                    selectedColor === c.value
-                      ? "border-white scale-110 shadow-md"
-                      : "border-transparent opacity-75 hover:opacity-100 hover:scale-105"
-                  }`}
-                  style={{ backgroundColor: c.value }}
-                />
+                  aria-label={`Selecionar cor ${c.name}`}
+                  aria-pressed={selectedColor === c.value}
+                  className="w-11 h-11 rounded-full flex items-center justify-center transition-transform hover:scale-105 active:scale-95"
+                >
+                  <span
+                    className={`w-7 h-7 rounded-full border-2 block transition-all ${
+                      selectedColor === c.value
+                        ? "border-white scale-110 shadow-md"
+                        : "border-slate-700 opacity-85"
+                    }`}
+                    style={{ backgroundColor: c.value }}
+                  />
+                </button>
               ))}
             </div>
           </div>
         </div>
 
         {/* Right Side: Dynamic Redirection Simulation */}
-        <div className="lg:col-span-7 space-y-4 text-left">
+        <div className="lg:col-span-7 space-y-4 text-left min-w-0">
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-400 mb-1">
               <Zap className="w-3.5 h-3.5" />
@@ -115,16 +132,22 @@ export function HeroDemo() {
             <h3 className="text-base sm:text-lg font-bold text-white">
               O mesmo QR Code impresso aponta para onde você quiser
             </h3>
-            <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+            <p className="text-xs text-slate-300 mt-1 leading-relaxed">
               Altere o destino da sua campanha em segundos sem precisar recolher panfletos, trocar cardápios de mesa ou reimprimir embalagens.
             </p>
           </div>
 
           {/* Link Status Box */}
           <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2.5">
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300">
               <span>Destino impresso / inicial:</span>
-              <span className="font-mono text-slate-500 line-through">
+              <span
+                className={`font-mono break-all ${
+                  hasSimulated && isSwitchedToSecond
+                    ? "text-slate-400 line-through"
+                    : "text-slate-200 font-semibold"
+                }`}
+              >
                 https://meunegocio.com.br/almoco
               </span>
             </div>
@@ -143,7 +166,7 @@ export function HeroDemo() {
 
             {justSwitched && (
               <div className="text-[11px] font-semibold text-emerald-400 flex items-center gap-1.5 animate-in fade-in">
-                <CheckCircle2 className="w-3.5 h-3.5" />
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                 <span>Destino atualizado no painel! O QR Code físico permanece o mesmo.</span>
               </div>
             )}
@@ -154,12 +177,12 @@ export function HeroDemo() {
             <button
               type="button"
               onClick={handleSwitchDestination}
-              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold text-xs shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 transition-all active:scale-95"
+              className="px-4 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white font-bold text-xs shadow-md shadow-blue-500/20 flex items-center justify-center gap-2 transition-all active:scale-95 min-h-[44px]"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Simular troca de link agora</span>
             </button>
-            <div className="text-[11px] text-slate-400 text-center sm:text-left">
+            <div className="text-xs text-slate-300 text-center sm:text-left">
               Clique para ver o destino mudar instantaneamente.
             </div>
           </div>

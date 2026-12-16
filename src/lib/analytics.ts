@@ -71,21 +71,45 @@ export interface BeginCheckoutParams {
 }
 
 type CommercialEventName =
+  | "hero_cta_click"
+  | "pricing_view"
+  | "billing_cycle_toggle"
+  | "plan_select"
+  | "sign_up_start"
   | "sign_up"
   | "login"
   | "qr_created"
+  | "first_qr_created"
+  | "first_dynamic_qr_activated"
   | "upgrade_intent"
-  | "begin_checkout";
+  | "begin_checkout"
+  | "purchase"
+  | "subscription_expired"
+  | "subscription_renewed"
+  | "refund_requested"
+  | "refund_completed";
 
 /**
  * Allowlist estrita de propriedades autorizadas por evento comercial.
  */
 const ALLOWED_EVENT_KEYS: Record<CommercialEventName, ReadonlySet<string>> = {
-  sign_up: new Set(["method"]),
+  hero_cta_click: new Set(["cta_label", "target"]),
+  pricing_view: new Set(["section"]),
+  billing_cycle_toggle: new Set(["billing_cycle"]),
+  plan_select: new Set(["plan_tier", "billing_cycle", "source"]),
+  sign_up_start: new Set(["plan_tier", "billing_cycle", "method"]),
+  sign_up: new Set(["method", "plan_tier", "billing_cycle", "utm_source", "utm_medium", "utm_campaign"]),
   login: new Set(["method"]),
   qr_created: new Set(["qr_type", "plan_tier"]),
+  first_qr_created: new Set(["qr_type", "plan_tier"]),
+  first_dynamic_qr_activated: new Set(["plan_tier"]),
   upgrade_intent: new Set(["plan_tier", "billing_cycle"]),
-  begin_checkout: new Set(["currency", "value", "items"]),
+  begin_checkout: new Set(["currency", "value", "items", "payment_method", "billing_cycle"]),
+  purchase: new Set(["currency", "value", "transaction_id", "plan_tier", "billing_cycle"]),
+  subscription_expired: new Set(["plan_tier"]),
+  subscription_renewed: new Set(["plan_tier", "billing_cycle"]),
+  refund_requested: new Set(["plan_tier"]),
+  refund_completed: new Set(["plan_tier"]),
 };
 
 /**
@@ -254,7 +278,7 @@ export function trackUpgradeIntent(params: UpgradeIntentParams): void {
  * 5. begin_checkout — Disparado quando o backend aceita a geração da sessão de checkout.
  * Allowlist: { currency: "BRL", value: number, items: [{ item_id, item_name }] }
  */
-export function trackBeginCheckout(params: BeginCheckoutParams): void {
+export function trackBeginCheckout(params: BeginCheckoutParams & { payment_method?: string; billing_cycle?: BillingCycle }): void {
   const currency: "BRL" = "BRL";
   const numValue =
     typeof params?.value === "number" && Number.isFinite(params.value) && params.value >= 0
@@ -271,5 +295,73 @@ export function trackBeginCheckout(params: BeginCheckoutParams): void {
     currency,
     value: numValue,
     items: cleanItems,
+    ...(params.payment_method ? { payment_method: params.payment_method } : {}),
+    ...(params.billing_cycle ? { billing_cycle: params.billing_cycle } : {}),
   });
+}
+
+export function trackHeroCtaClick(ctaLabel: string, target: string): void {
+  dispatchGaEvent("hero_cta_click", { cta_label: ctaLabel, target });
+}
+
+export function trackPricingView(): void {
+  dispatchGaEvent("pricing_view", { section: "pricing" });
+}
+
+export function trackBillingCycleToggle(billingCycle: BillingCycle): void {
+  dispatchGaEvent("billing_cycle_toggle", { billing_cycle: billingCycle });
+}
+
+export function trackPlanSelect(params: {
+  plan_tier: PlanTier;
+  billing_cycle: BillingCycle;
+  source?: string;
+}): void {
+  dispatchGaEvent("plan_select", {
+    plan_tier: params.plan_tier,
+    billing_cycle: params.billing_cycle,
+    source: params.source || "landing_pricing",
+  });
+}
+
+export function trackSignUpStart(params: {
+  plan_tier: PlanTier;
+  billing_cycle: BillingCycle;
+  method?: "email" | "google";
+}): void {
+  dispatchGaEvent("sign_up_start", {
+    plan_tier: params.plan_tier,
+    billing_cycle: params.billing_cycle,
+    method: params.method || "email",
+  });
+}
+
+export function trackFirstQrCreated(params: QrCreatedParams): void {
+  dispatchGaEvent("first_qr_created", {
+    qr_type: params.qr_type,
+    plan_tier: params.plan_tier,
+  });
+}
+
+export function trackFirstDynamicQrActivated(planTier: PlanTier): void {
+  dispatchGaEvent("first_dynamic_qr_activated", { plan_tier: planTier });
+}
+
+export function trackPurchaseCompleted(params: {
+  value: number;
+  transaction_id: string;
+  plan_tier: UpgradePlanTier;
+  billing_cycle: BillingCycle;
+}): void {
+  dispatchGaEvent("purchase", {
+    currency: "BRL",
+    value: Number((params.value || 0).toFixed(2)),
+    transaction_id: String(params.transaction_id),
+    plan_tier: params.plan_tier,
+    billing_cycle: params.billing_cycle,
+  });
+}
+
+export function trackRefundRequested(planTier: UpgradePlanTier): void {
+  dispatchGaEvent("refund_requested", { plan_tier: planTier });
 }

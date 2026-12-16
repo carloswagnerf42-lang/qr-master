@@ -144,6 +144,10 @@ export async function deleteUserQRCode(params: DeleteUserQRCodeInput): Promise<D
     await prisma.$transaction(async (tx) => {
       await tx.qRCodeScan.deleteMany({ where: { qrCodeId: existing.id } });
       await tx.qRCode.delete({ where: { id: existing.id } });
+      await tx.user.updateMany({
+        where: { id: cleanUserId, freeDynamicQrId: existing.id },
+        data: { freeDynamicQrId: null },
+      });
     });
 
     return {
@@ -153,9 +157,16 @@ export async function deleteUserQRCode(params: DeleteUserQRCodeInput): Promise<D
     };
   } else {
     // Soft-delete para a Lixeira
-    const updated = await prisma.qRCode.update({
-      where: { id: existing.id },
-      data: { deletedAt: new Date() },
+    const updated = await prisma.$transaction(async (tx) => {
+      const q = await tx.qRCode.update({
+        where: { id: existing.id },
+        data: { deletedAt: new Date() },
+      });
+      await tx.user.updateMany({
+        where: { id: cleanUserId, freeDynamicQrId: existing.id },
+        data: { freeDynamicQrId: null },
+      });
+      return q;
     });
 
     return {

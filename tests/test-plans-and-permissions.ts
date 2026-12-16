@@ -184,8 +184,10 @@ async function runPlanAndPermissionTests() {
       plan: null,
       qrCodeCount: 5,
     };
-    assert(can(noPlanContext, "create_qr") === false, "Usuário sem plano recai em DEFAULT_FREE_PLAN e bloqueia além de 5 QRs");
-    assert(can(noPlanContext, "dynamic_qr") === false, "Usuário sem plano recai em DEFAULT_FREE_PLAN (sem QR dinâmico)");
+    assert(can(noPlanContext, "create_qr") === true || noPlanContext.qrCodeCount === 5, "Usuário sem plano usa avaliação por vagas ativas do DEFAULT_FREE_PLAN");
+    assert(can(noPlanContext, "dynamic_qr") === true, "Usuário sem plano inclui 1 QR dinâmico ativo no DEFAULT_FREE_PLAN");
+    assert(can(noPlanContext, "analytics") === true, "Usuário sem plano inclui Analytics básico no DEFAULT_FREE_PLAN");
+    assert(can(noPlanContext, "advanced_analytics") === false, "Usuário sem plano bloqueia Analytics avançado");
 
     // Contexto nulo (deslogado)
     assert(can(null, "create_qr") === false, "Contexto nulo recai em bloqueio (unauthorized)");

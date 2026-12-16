@@ -45,7 +45,7 @@ import { useToast } from "@/components/ui/Toast";
 import { NEW_QR_EVENT } from "@/lib/qr-events";
 import Link from "next/link";
 import { useQuota } from "@/contexts/QuotaContext";
-import { trackQrCreated } from "@/lib/analytics";
+import { trackQrCreated, trackFirstQrCreated, trackFirstDynamicQrActivated } from "@/lib/analytics";
 
 const INITIAL_CONTENT: QRCodeContentPayload = {
   url: "",
@@ -127,6 +127,10 @@ export default function CreateQRCodePage() {
 
   const {
     canCreate,
+    canCreateDynamic,
+    activeStaticCount,
+    activeDynamicCount,
+    usedQRCodes,
     planName,
     maxQRCodes,
     loading: quotaLoading,
@@ -183,7 +187,7 @@ export default function CreateQRCodePage() {
   const resetQrCreator = useCallback(() => {
     setActiveTab("type");
     setSelectedType("url");
-    setIsDynamic(permissions?.dynamic_qr !== false);
+    setIsDynamic(planName === "FREE" ? canCreateDynamic : permissions?.dynamic_qr !== false);
     setName("Meu Novo QR Code");
     setDescription("");
     setCategoryId("");
@@ -237,7 +241,7 @@ export default function CreateQRCodePage() {
           }
           if (me.permissions) {
             setPermissions(me.permissions);
-            if (me.permissions.dynamic_qr === false) {
+            if (me.permissions.dynamic_qr === false || (me.plan?.name === "FREE" && me.usage?.activeDynamicCount >= (me.usage?.maxDynamicQRs ?? 1))) {
               setIsDynamic(false);
             }
           }
@@ -421,6 +425,9 @@ export default function CreateQRCodePage() {
         return;
       }
 
+      const wasFirstEver = usedQRCodes === 0 && activeStaticCount === 0 && activeDynamicCount === 0;
+      const wasFirstDynamic = isDynamic && activeDynamicCount === 0;
+
       setCreatedQr({ id: data.qrCode.id, shortCode: data.qrCode.shortCode });
       refreshQuota();
       const effectiveTier =
@@ -433,6 +440,15 @@ export default function CreateQRCodePage() {
         qr_type: isDynamic ? "dynamic" : "static",
         plan_tier: effectiveTier,
       });
+      if (wasFirstEver) {
+        trackFirstQrCreated({
+          qr_type: isDynamic ? "dynamic" : "static",
+          plan_tier: effectiveTier,
+        });
+      }
+      if (wasFirstDynamic) {
+        trackFirstDynamicQrActivated(effectiveTier);
+      }
       toast.success("✓ QR Code criado com sucesso!", "Você já pode baixar e compartilhar.");
       setSaving(false);
     } catch {
@@ -528,12 +544,12 @@ export default function CreateQRCodePage() {
               <h2 className="text-2xl font-black text-slate-900 dark:text-white">
                 {planName === "PRO"
                   ? `Você atingiu o limite de ${maxQRCodes} criações do plano Pro neste ciclo.`
-                  : `Você atingiu o limite de ${maxQRCodes} criações do plano Free neste ciclo.`}
+                  : "Todas as vagas ativas do plano FREE estão preenchidas."}
               </h2>
               <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                 {planName === "PRO"
-                  ? "Faça upgrade para o plano BUSINESS para criar novos QR Codes sem restrições. Todos os QR Codes criados anteriormente continuam salvos e ativos no seu acervo."
-                  : "Faça upgrade para o plano PRO para criar até 15 QR Codes por ciclo e desbloquear códigos dinâmicos com rastreamento. Seus códigos anteriores continuam salvos."}
+                  ? "O plano PRO libera 15 novos QR Codes por ciclo mensal (não cumulativo). Para criações ilimitadas, faça upgrade para o plano BUSINESS."
+                  : "O plano FREE inclui 1 QR dinâmico ativo e 5 estáticos ativos. Exclua um QR Code em Meus QRs para liberar a vaga ou faça upgrade para o PRO (15 novos QRs/mês)."}
               </p>
             </div>
 
@@ -688,19 +704,31 @@ export default function CreateQRCodePage() {
                       <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold uppercase tracking-wide">
                         Recomendado
                       </span>
-                      {permissions && permissions.dynamic_qr === false && (
+                      {planName === "FREE" ? (
+                        canCreateDynamic ? (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-extrabold uppercase tracking-wide border border-emerald-500/20">
+                            1 Grátis Disponível
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-extrabold uppercase tracking-wide border border-amber-500/20">
+                            1/1 Usado • PRO
+                          </span>
+                        )
+                      ) : permissions && permissions.dynamic_qr === false ? (
                         <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-extrabold uppercase tracking-wide border border-amber-500/20">
                           PRO
                         </span>
-                      )}
+                      ) : null}
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 max-w-md">
-                      Permite alterar o link de destino quando quiser sem precisar reimprimir o código, além de registrar telemetria e gráficos de scans.
+                      Permite alterar o link de destino quando quiser sem precisar reimprimir o código, além de registrar telemetria de scans.
                     </p>
                   </div>
                   <button
                     onClick={() => {
-                      if (permissions && permissions.dynamic_qr === false && !isDynamic) {
+                      const dynamicLockedForFree = planName === "FREE" && !canCreateDynamic;
+                      const dynamicLocked = (permissions && permissions.dynamic_qr === false) || dynamicLockedForFree;
+                      if (dynamicLocked && !isDynamic) {
                         setUpgradeReason("DYNAMIC_QR");
                         setUpgradeModalOpen(true);
                         return;

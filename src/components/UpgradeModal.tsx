@@ -52,16 +52,16 @@ export interface ReasonContent {
 
 export const REASON_CONFIG: Record<UpgradeReason, ReasonContent> = {
   DYNAMIC_QR: {
-    badge: "Recurso PRO",
+    badge: "Mais QR Codes Dinâmicos (PRO)",
     badgeColor: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800",
     icon: Zap,
-    title: "QR Code Dinâmico com Link Editável",
+    title: "Você já está usando seu 1 QR Dinâmico gratuito",
     description:
-      "O QR Code dinâmico permite alterar a URL de destino a qualquer momento através do painel, sem precisar reimprimir ou redistribuir os materiais físicos.",
+      "O plano FREE inclui 1 QR Code dinâmico ativo. Para criar até 15 novos QR Codes dinâmicos por mês com edição ilimitada de destino e relatórios completos, faça upgrade para o plano PRO.",
     highlights: [
-      "Altere o link de destino sem trocar o QR Code impresso",
-      "Evite desperdício com novas impressões de cardápios, panfletos ou placas",
       "Altere o destino do QR sempre que precisar",
+      "Crie até 15 novos QR Codes dinâmicos por mês no plano PRO",
+      "Analytics completo por dispositivo, SO e navegador",
     ],
     ctaText: "Ver Plano PRO (R$ 19,90/mês)",
   },
@@ -136,15 +136,15 @@ export const REASON_CONFIG: Record<UpgradeReason, ReasonContent> = {
     ctaText: "Ver Planos com Campanhas",
   },
   LIMIT_REACHED: {
-    badge: "Limite da Cota FREE Atingido",
+    badge: "Limite de Vagas do Plano FREE Atingido",
     badgeColor: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800",
     icon: CheckCircle2,
-    title: "Você atingiu o limite do plano FREE",
+    title: "Você atingiu o limite de vagas do plano FREE",
     description:
-      "O plano FREE permite criar até 5 QR Codes por ciclo. Para continuar gerando novos códigos dinâmicos ou estáticos, faça upgrade para o plano PRO (15 QRs) ou BUSINESS (ilimitado).",
+      "O plano FREE inclui 1 QR Code dinâmico ativo e 5 QR Codes estáticos ativos (excluir um QR libera a vaga). Para criar até 15 novos QR Codes por mês no PRO ou ilimitados no BUSINESS, faça upgrade.",
     highlights: [
-      "Amplie sua cota para 15 QR Codes (PRO) ou Ilimitados (BUSINESS)",
-      "Desbloqueie QR Codes dinâmicos com edição de link quando precisar",
+      "Amplie sua cota para 15 novos QR Codes/mês (PRO) ou Ilimitados (BUSINESS)",
+      "Tenha vários QR Codes dinâmicos editáveis e campanhas",
       "Exporte em alta resolução vetorial SVG e PDF para gráfica",
     ],
     ctaText: "Fazer Upgrade Agora",
@@ -247,8 +247,8 @@ export function UpgradeModal({
     customDescription ||
     (reason === "LIMIT_REACHED"
       ? isPro
-        ? "O plano PRO permite criar até 15 QR Codes por ciclo. Todos os QR Codes criados anteriormente continuam salvos e ativos no seu acervo. Para criar novos códigos sem restrições de cota, faça upgrade para o plano BUSINESS."
-        : "O plano FREE permite criar até 5 QR Codes neste ciclo. Seus QR Codes anteriores continuam salvos e ativos no seu acervo. Para continuar criando e desbloquear códigos dinâmicos com métricas, faça upgrade para o plano PRO ou BUSINESS."
+        ? "O plano PRO permite criar até 15 novos QR Codes por ciclo mensal (não cumulativo). Todos os QR Codes criados anteriormente continuam salvos e ativos no seu acervo. Para criar novos códigos sem restrições mensais, faça upgrade para o plano BUSINESS."
+        : "O plano FREE inclui 1 QR dinâmico ativo + 5 QR estáticos ativos. Excluir um QR libera a respectiva vaga; para ter até 15 novos QR Codes por mês (inclusive múltiplos dinâmicos), faça upgrade para o plano PRO."
       : config.description);
 
   const badgeText =

@@ -8,8 +8,10 @@ import {
   generatePkceVerifier,
   generatePkceChallenge,
   getOAuthCookieOptions,
+  sanitizeOAuthNextPath,
   OAUTH_STATE_COOKIE,
   OAUTH_VERIFIER_COOKIE,
+  OAUTH_NEXT_COOKIE,
 } from "@/lib/google-auth";
 
 export const dynamic = "force-dynamic";
@@ -56,6 +58,11 @@ export async function GET(req: NextRequest) {
   response.cookies.set(OAUTH_STATE_COOKIE, state, cookieOptions);
   response.cookies.set(OAUTH_VERIFIER_COOKIE, codeVerifier, cookieOptions);
 
+  const nextPath = sanitizeOAuthNextPath(req.nextUrl.searchParams.get("next"));
+  if (nextPath) {
+    response.cookies.set(OAUTH_NEXT_COOKIE, nextPath, cookieOptions);
+  }
+
   return response;
 }
 
@@ -67,7 +74,7 @@ export async function POST(req: NextRequest) {
       return createRateLimitResponse("google", rateCheck.retryAfter, rateCheck.resetAt);
     }
 
-    const { credential } = await req.json().catch(() => ({}));
+    const { credential, utm } = await req.json().catch(() => ({}));
 
     if (!credential || typeof credential !== "string") {
       return NextResponse.json(
@@ -199,6 +206,9 @@ export async function POST(req: NextRequest) {
       where: { name: "FREE" },
     });
 
+    const cleanUtm = (v: unknown) =>
+      typeof v === "string" && v.trim().length > 0 ? v.trim().slice(0, 120) : null;
+
     const newUser = await prisma.user.create({
       data: {
         name: googleUser.name,
@@ -207,6 +217,11 @@ export async function POST(req: NextRequest) {
         role: googleUser.email.toLowerCase().trim() === "masterdigitalqr@gmail.com" ? "ADMIN" : "USER",
         avatarUrl: googleUser.picture || null,
         planId: defaultPlan?.id || null,
+        utmSource: cleanUtm(utm?.utm_source),
+        utmMedium: cleanUtm(utm?.utm_medium),
+        utmCampaign: cleanUtm(utm?.utm_campaign),
+        utmTerm: cleanUtm(utm?.utm_term),
+        utmContent: cleanUtm(utm?.utm_content),
         settings: {
           create: {
             theme: "system",

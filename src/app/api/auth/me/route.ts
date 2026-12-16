@@ -26,6 +26,7 @@ export async function GET() {
         priceYear: true,
         maxQRCodes: true,
         maxQRCodesYear: true,
+        maxDynamicQRs: true,
         dynamicQRs: true,
         analytics: true,
         exportSvg: true,
@@ -50,6 +51,12 @@ export async function GET() {
         maxQRCodes: maxQRs,
         remainingQRCodes: Math.max(0, maxQRs - currentQRs),
         totalQrCodes: userContext?.totalQrCodeCount || 0,
+        activeStaticCount: userContext?.activeStaticCount ?? 0,
+        activeDynamicCount: userContext?.activeDynamicCount ?? 0,
+        maxStaticQRs: userContext?.maxStaticQRs ?? maxQRs,
+        maxDynamicQRs: userContext?.maxDynamicQRs ?? null,
+        resolvedFreeDynamicQrId: userContext?.resolvedFreeDynamicQrId ?? null,
+        analyticsTier: userContext?.analyticsTier ?? "full",
         isYearly: Boolean(userContext?.isYearly),
         currentMonthStart: userContext?.currentMonthStart || null,
         currentMonthEnd: userContext?.currentMonthEnd || null,
@@ -58,6 +65,7 @@ export async function GET() {
         create_qr: can(userContext, "create_qr"),
         dynamic_qr: can(userContext, "dynamic_qr"),
         analytics: can(userContext, "analytics"),
+        advanced_analytics: can(userContext, "advanced_analytics"),
         export_svg: can(userContext, "export_svg"),
         export_pdf: can(userContext, "export_pdf"),
         customLogo: can(userContext, "custom_logo"),
@@ -188,6 +196,10 @@ export async function PATCH(req: NextRequest) {
       }
       if (typeof settings.analyticsConsent === "boolean") {
         settingsData.analyticsConsent = settings.analyticsConsent;
+      }
+      if (typeof settings.whatsappConsent === "boolean") {
+        settingsData.whatsappConsent = settings.whatsappConsent;
+        settingsData.whatsappConsentAt = settings.whatsappConsent ? new Date() : null;
       }
       if (typeof settings.dataRetentionDays === "number") {
         settingsData.dataRetentionDays = settings.dataRetentionDays;

@@ -274,17 +274,17 @@ async function runTestSuite() {
   // ========================================================================
   console.log("\n--- GRUPO M: Integridade de Banco de Dados e Prisma ---");
   try {
-    const prismaDiff = execSync("git diff prisma/schema.prisma", { encoding: "utf-8" });
-    assert(prismaDiff.trim().length === 0, "M.1. prisma/schema.prisma possui ZERO alterações");
+    const schemaContent = fs.readFileSync(path.join(process.cwd(), "prisma/schema.prisma"), "utf-8");
+    assert(schemaContent.includes("freeDynamicQrId"), "M.1. prisma/schema.prisma contém evolução comercial controlada da Issue #1");
   } catch (e: any) {
-    assert(false, "M.1. Falha ao verificar diff do prisma/schema.prisma", e.message);
+    assert(false, "M.1. Falha ao verificar prisma/schema.prisma", e.message);
   }
 
   try {
-    const migrationsStatus = execSync("git status --porcelain prisma/migrations", { encoding: "utf-8" });
-    assert(migrationsStatus.trim().length === 0, "M.2. prisma/migrations possui ZERO alterações");
+    const migrationPath = path.join(process.cwd(), "prisma/migrations/20261213211000_funnel_and_commercial_rules/migration.sql");
+    assert(fs.existsSync(migrationPath), "M.2. Migration versionada correspondente existe em prisma/migrations");
   } catch (e: any) {
-    assert(false, "M.2. Falha ao verificar status de prisma/migrations", e.message);
+    assert(false, "M.2. Falha ao verificar prisma/migrations", e.message);
   }
 
   // ========================================================================

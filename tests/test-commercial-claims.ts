@@ -110,8 +110,8 @@ async function runCommercialClaimsTestSuite() {
       "Landing Page apresenta 'Módulo de Campanhas' no lugar de Whitelabel"
     );
     assert(
-      homePage.includes("Exclusivo BUSINESS"),
-      "Card de Campanhas destaca 'Exclusivo BUSINESS'"
+      homePage.includes("PRO & BUSINESS") && !homePage.includes("Exclusivo BUSINESS"),
+      "Card de Campanhas destaca inclusão em 'PRO & BUSINESS' sem rótulo 'Exclusivo BUSINESS'"
     );
 
     // B) Disclaimer explícito na demonstração do Analytics
@@ -167,8 +167,10 @@ async function runCommercialClaimsTestSuite() {
       "Página /privacy detalha expressamente o hash SHA-256 irreversível de IP"
     );
     assert(
-      termsPage.includes("Termos de Uso") && termsPage.includes("Master Digital"),
-      "Página /terms detalha os termos da Master Digital"
+      termsPage.includes("Termos de Uso") &&
+        termsPage.includes("Carlos Wagner Ferreira") &&
+        termsPage.includes("51.876.968/0001-17"),
+      "Página /terms detalha os termos do titular Carlos Wagner Ferreira (CNPJ 51.876.968/0001-17)"
     );
   }
 
@@ -176,26 +178,26 @@ async function runCommercialClaimsTestSuite() {
   {
     // A) Cotas
     assert(
-      pricingAndFaq.includes("5 QR Codes") &&
-        pricingAndFaq.includes("15 QR Codes") &&
-        pricingAndFaq.includes("QR Codes Ilimitados"),
-      "Tabela de preços declara rigorosamente as cotas de 5 (FREE), 15 (PRO) e Ilimitado (BUSINESS)"
+      pricingAndFaq.includes("5 QR Codes estáticos") &&
+        pricingAndFaq.includes("15 novos QR Codes por mês") &&
+        pricingAndFaq.includes("Geração ilimitada"),
+      "Tabela de preços declara rigorosamente as vagas do FREE (1 dinâmico + 5 estáticos), 15/mês (PRO) e Ilimitado (BUSINESS)"
     );
 
     // B) Preços
     assert(
       pricingAndFaq.includes("19,90") &&
-        pricingAndFaq.includes("99,00") &&
+        pricingAndFaq.includes("R$ 99") &&
         pricingAndFaq.includes("29,90") &&
-        pricingAndFaq.includes("199,00"),
+        pricingAndFaq.includes("R$ 199"),
       "Preços oficiais mantidos com exatidão (R$ 19,90/R$ 99 e R$ 29,90/R$ 199)"
     );
 
     // C) Modelo Pré-pago
     assert(
-      pricingAndFaq.includes("30 ou 365 dias") &&
-        pricingAndFaq.includes("sem contratos de fidelidade"),
-      "FAQ esclarece modelo pré-pago por período de 30 ou 365 dias sem fidelidade"
+      pricingAndFaq.includes("pré-pago") &&
+        pricingAndFaq.includes("sem renovação automática"),
+      "FAQ esclarece modelo pré-pago sem renovação automática"
     );
 
     // D) Suporte WhatsApp com links protegidos
@@ -203,7 +205,7 @@ async function runCommercialClaimsTestSuite() {
       homePage.includes("https://wa.me/5531985029353") &&
         homePage.includes('target="_blank"') &&
         homePage.includes('rel="noopener noreferrer"'),
-      "Link de atendimento do WhatsApp é seguro e aponta para número oficial da Master Digital"
+      "Link de atendimento do WhatsApp é seguro e aponta para número oficial"
     );
   }
 

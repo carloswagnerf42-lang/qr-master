@@ -4,7 +4,7 @@ import { parseUserAgent } from "@/lib/user-agent";
 import { isValidShortCode } from "@/lib/short-code";
 import { validateAndNormalizeDestination, checkShortCodeRateLimit } from "@/lib/dynamic-redirect";
 import { normalizeVCardPayload } from "@/lib/qr-generator";
-import { isSubscriptionActive } from "@/lib/permissions";
+import { isSubscriptionActive, resolveActiveFreeDynamicQrId } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -163,12 +163,18 @@ export async function GET(
           select: {
             id: true,
             role: true,
+            freeDynamicQrId: true,
             plan: true,
             subscription: {
               select: {
                 status: true,
                 currentPeriodEnd: true,
                 cancelAtPeriodEnd: true,
+                plan: {
+                  select: {
+                    name: true,
+                  },
+                },
               },
             },
           },
@@ -192,8 +198,8 @@ export async function GET(
     if (qr.status !== "ACTIVE") {
       return renderStatusPage(
         403,
-        "QR Code Pausado",
-        "Este QR Code está temporariamente inativo ou pausado pelo proprietário.",
+        "QR Code Temporariamente Pausado",
+        "Este QR Code está temporariamente pausado no momento. Por favor, procure o estabelecimento ou responsável pelo material.",
         "STATUS: PAUSADO",
         "#f59e0b"
       );
@@ -242,30 +248,32 @@ export async function GET(
       /^BEGIN:(VCARD|VCALENDAR)/i.test(qr.destination || "");
 
     if (qr.user.role !== "ADMIN" && !isNativeStaticPayload) {
-      const planSupportsDynamic = qr.user.plan?.dynamicQRs ?? false;
-
-      if (!planSupportsDynamic) {
-        return renderStatusPage(
-          403,
-          "QR Code Indisponível",
-          "O redirecionamento dinâmico deste QR Code está suspenso devido ao plano do proprietário.",
-          "PLANO SUSPENSO",
-          "#f43f5e"
-        );
-      }
-
-      // Se o plano suporta dinâmico (PRO ou BUSINESS), valida se a assinatura está ativa
-      // ou dentro da carência (Grace Period de 5 dias para PAST_DUE ou cancelamento no fim do período)
       const activeSubscription = isSubscriptionActive(qr.user.subscription);
+      const subPlanName = activeSubscription ? qr.user.subscription?.plan?.name : null;
+      const hasPaidDynamicAccess =
+        activeSubscription &&
+        (subPlanName === "PRO" ||
+          subPlanName === "BUSINESS" ||
+          (!subPlanName && qr.user.plan?.name !== "FREE"));
 
-      if (!activeSubscription) {
-        return renderStatusPage(
-          403,
-          "Assinatura Expirada",
-          "O redirecionamento deste QR Code dinâmico está suspenso porque a assinatura do proprietário expirou ou ultrapassou o período de carência.",
-          "ASSINATURA EXPIRADA",
-          "#f43f5e"
+      if (!hasPaidDynamicAccess) {
+        // Usuário no plano FREE (nativo ou após vencimento/downgrade):
+        // Apenas 1 QR dinâmico escolhido (ou provisório por mais scans nos últimos 30d / mais antigo) permanece ativo.
+        // Os demais dinâmicos pausam de forma neutra sem expor dados do cliente e voltam automaticamente ao reativar.
+        const allowedFreeDynamicId = await resolveActiveFreeDynamicQrId(
+          qr.user.id,
+          qr.user.freeDynamicQrId
         );
+
+        if (qr.id !== allowedFreeDynamicId) {
+          return renderStatusPage(
+            403,
+            "QR Code Temporariamente Indisponível",
+            "Este link dinâmico está temporariamente pausado no momento. Caso precise desta informação, entre em contato diretamente com o estabelecimento ou responsável pelo material.",
+            "LINK INDISPONÍVEL",
+            "#f59e0b"
+          );
+        }
       }
     }
 

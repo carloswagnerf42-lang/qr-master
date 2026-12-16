@@ -23,6 +23,8 @@ import {
 import {
   AreaChart,
   Area,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   Tooltip,
@@ -40,6 +42,9 @@ interface DashboardData {
     name: string;
     displayName: string;
     maxQRCodes: number;
+    maxDynamicQRs?: number | null;
+    activeStaticCount?: number;
+    activeDynamicCount?: number;
     usedQRCodes: number;
     totalQRCodes: number;
     remainingQRCodes: number;
@@ -72,16 +77,18 @@ interface DashboardData {
 }
 
 interface AnalyticsData {
+  tier?: "basic" | "full";
   metrics: {
     totalScans: number;
-    dailyAverage: number;
-    maxDayScans: number;
+    dailyAverage?: number;
+    maxDayScans?: number;
     maxDayDate?: string | null;
     growthPercentage?: number | null;
     growthStatus?: "positive" | "negative" | "neutral" | "no_previous_data";
     growthLabel?: string;
   };
-  timeline: Array<{ date: string; scans: number }>;
+  timeline?: Array<{ date: string; scans: number }>;
+  hourlyDistribution?: Array<{ hour: string; scans: number }>;
 }
 
 export default function DashboardPage() {
@@ -200,6 +207,15 @@ export default function DashboardPage() {
                       <div className="text-xs font-medium text-emerald-600 dark:text-emerald-400 mt-1 flex items-center gap-1.5">
                         <Sparkles className="w-3.5 h-3.5" />
                         <span>Uso ilimitado</span>
+                      </div>
+                    </div>
+                  ) : data.plan.name === "FREE" ? (
+                    <div>
+                      <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
+                        {data.plan.activeDynamicCount ?? 0}/{data.plan.maxDynamicQRs ?? 1} dinâmico • {data.plan.activeStaticCount ?? 0}/{data.plan.maxQRCodes} estáticos
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        Vagas ativas no plano FREE (excluir libera vaga)
                       </div>
                     </div>
                   ) : (
@@ -438,21 +454,21 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* Gráfico Interativo de Escaneamentos (Section 7) */}
-        {analyticsForbidden || data?.plan?.name === "FREE" ? (
+        {/* Gráfico Interativo de Escaneamentos (Básico para FREE, Completo para PRO/BUSINESS) */}
+        {analyticsForbidden ? (
           <div className="p-8 rounded-2xl bg-white dark:bg-slate-900 border border-indigo-100 dark:border-indigo-900/40 shadow-sm space-y-5 text-center">
             <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto shadow-inner">
               <Lock className="w-6 h-6" />
             </div>
             <div className="space-y-1.5 max-w-lg mx-auto">
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
-                Recurso Exclusivo PRO e BUSINESS
+                Recurso PRO e BUSINESS
               </span>
               <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                Métricas e Estatísticas de Escaneamentos
+                Analytics Completo de Escaneamentos
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                Acompanhe o volume diário de acessos, dispositivos utilizados (Android, iPhone, Desktop) e horários de pico dos seus QR Codes com conformidade total à LGPD.
+                Acompanhe dispositivos, sistemas operacionais, navegadores e evolução histórica dos seus QR Codes.
               </p>
             </div>
             <div className="pt-2">
@@ -467,6 +483,68 @@ export default function DashboardPage() {
                 <Sparkles className="w-4 h-4" />
                 <span>Conhecer Analytics PRO</span>
               </button>
+            </div>
+          </div>
+        ) : chartData?.tier === "basic" || data?.plan?.name === "FREE" ? (
+          <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                    Analytics Básico (Scans e Horários)
+                  </h2>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
+                    FREE
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Total de scans no período: <strong className="text-slate-900 dark:text-white">{chartData?.metrics.totalScans ?? 0}</strong> • Distribuição horária de acessos
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setUpgradeReason("ANALYTICS");
+                  setUpgradeModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-sm transition-colors self-start sm:self-auto"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Desbloquear Dispositivos/SO no PRO</span>
+              </button>
+            </div>
+
+            <div className="h-56 w-full pt-1">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData?.hourlyDistribution || []} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" opacity={0.5} />
+                  <XAxis
+                    dataKey="hour"
+                    tickLine={false}
+                    axisLine={false}
+                    tick={{ fontSize: 10, fill: "#94a3b8" }}
+                    minTickGap={12}
+                    interval="preserveStartEnd"
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={false}
+                    tick={{ fontSize: 10, fill: "#94a3b8" }}
+                    width={30}
+                    allowDecimals={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "rgba(15, 23, 42, 0.95)",
+                      borderRadius: "10px",
+                      color: "#fff",
+                      fontSize: "11px",
+                    }}
+                    formatter={(val: number) => [`${val} scans`, "Volume"]}
+                  />
+                  <Bar dataKey="scans" fill="#6366f1" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
             </div>
           </div>
         ) : (

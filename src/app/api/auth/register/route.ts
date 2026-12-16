@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
       return createRateLimitResponse("register", rateCheck.retryAfter, rateCheck.resetAt);
     }
 
-    const { name, email, password, company, phone } = await req.json();
+    const { name, email, password, company, phone, utm, whatsappConsent } = await req.json();
 
     if (!name || !email || !password) {
       return NextResponse.json(
@@ -45,6 +45,9 @@ export async function POST(req: NextRequest) {
     });
 
     const passwordHash = await hashPassword(password);
+    const cleanUtm = (v: unknown) =>
+      typeof v === "string" && v.trim().length > 0 ? v.trim().slice(0, 120) : null;
+    const hasWhatsappConsent = whatsappConsent === true;
 
     const user = await prisma.user.create({
       data: {
@@ -55,6 +58,11 @@ export async function POST(req: NextRequest) {
         company: company ? company.trim() : null,
         phone: phone ? phone.trim() : null,
         planId: defaultPlan?.id || null,
+        utmSource: cleanUtm(utm?.utm_source),
+        utmMedium: cleanUtm(utm?.utm_medium),
+        utmCampaign: cleanUtm(utm?.utm_campaign),
+        utmTerm: cleanUtm(utm?.utm_term),
+        utmContent: cleanUtm(utm?.utm_content),
         settings: {
           create: {
             theme: "system",
@@ -63,6 +71,8 @@ export async function POST(req: NextRequest) {
             notifyWeeklyReport: true,
             notifyLimitAlert: true,
             analyticsConsent: true,
+            whatsappConsent: hasWhatsappConsent,
+            whatsappConsentAt: hasWhatsappConsent ? new Date() : null,
             dataRetentionDays: 365,
           },
         },

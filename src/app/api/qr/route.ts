@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { getUserPlanAndUsage, checkPermission } from "@/lib/permissions";
+import { getUserPlanAndUsage, checkPermission, checkQrCreationAllowance } from "@/lib/permissions";
 import { generateUniqueShortCode } from "@/lib/short-code";
 import { validateAndNormalizeDestination, isSafeImageUrl } from "@/lib/dynamic-redirect";
 import { checkRateLimit, createRateLimitResponse } from "@/lib/rate-limit";
@@ -68,7 +68,7 @@ export async function GET(req: NextRequest) {
     if (sortBy === "nameAsc") orderBy = { name: "asc" };
     if (sortBy === "nameDesc") orderBy = { name: "desc" };
 
-    const [total, qrCodes] = await Promise.all([
+    const [total, qrCodes, userContext] = await Promise.all([
       prisma.qRCode.count({ where }),
       prisma.qRCode.findMany({
         where,
@@ -80,10 +80,21 @@ export async function GET(req: NextRequest) {
         skip,
         take: limit,
       }),
+      getUserPlanAndUsage(session.id),
     ]);
 
     return NextResponse.json({
       qrCodes,
+      planInfo: userContext
+        ? {
+            planName: userContext.plan?.name || "FREE",
+            activeStaticCount: userContext.activeStaticCount ?? 0,
+            activeDynamicCount: userContext.activeDynamicCount ?? 0,
+            maxStaticQRs: userContext.maxStaticQRs ?? 5,
+            maxDynamicQRs: userContext.maxDynamicQRs ?? null,
+            resolvedFreeDynamicQrId: userContext.resolvedFreeDynamicQrId ?? null,
+          }
+        : undefined,
       pagination: {
         total,
         page,
@@ -166,8 +177,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Usuário não encontrado." }, { status: 404 });
     }
 
-    // 1. Limite máximo de QR Codes
-    const canCreate = checkPermission(userContext, "create_qr");
+    // 1. Limite de vagas ativas (FREE) ou cota mensal (PRO/BUSINESS) conforme tipo estático vs dinâmico
+    const canCreate = checkQrCreationAllowance(userContext, Boolean(isDynamic));
     if (!canCreate.allowed) {
       return NextResponse.json(
         {
@@ -181,7 +192,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Permissão para QR Code Dinâmico
+    // 2. Permissão de recurso dinâmico (para compatibilidade com planos customizados)
     if (isDynamic) {
       const canDynamic = checkPermission(userContext, "dynamic_qr");
       if (!canDynamic.allowed) {
@@ -278,32 +289,59 @@ export async function POST(req: NextRequest) {
         // Fallback gracioso para ambientes que não utilizem PostgreSQL direto
       }
 
-      // 2. Re-avaliação da cota do ciclo pelo ledger imutável dentro da transação protegida
+      // 2. Re-avaliação da cota ou vagas ativas dentro da transação protegida
       if (userContext.role !== "ADMIN") {
-        const currentMonthStart = userContext.currentMonthStart || new Date();
-        const currentCount = await tx.qRCodeCreationUsage.count({
-          where: {
-            userId: session.id,
-            createdAt: {
-              gte: currentMonthStart,
+        if (userContext.plan?.name === "FREE") {
+          const isDyn = Boolean(isDynamic);
+          const activeSlotCount = await tx.qRCode.count({
+            where: {
+              userId: session.id,
+              isDynamic: isDyn,
+              deletedAt: null,
             },
-          },
-        });
+          });
+          const slotLimit = isDyn
+            ? (userContext.maxDynamicQRs ?? userContext.plan?.maxDynamicQRs ?? 1)
+            : (userContext.maxStaticQRs ?? userContext.plan?.maxQRCodes ?? 5);
 
-        const effectiveLimit = userContext.currentMonthLimit ?? userContext.plan?.maxQRCodes ?? 5;
-        if (currentCount >= effectiveLimit) {
-          const resetDateStr = userContext.currentMonthEnd
-            ? new Date(userContext.currentMonthEnd).toLocaleDateString("pt-BR")
-            : "o próximo ciclo";
+          if (activeSlotCount >= slotLimit) {
+            const reason = isDyn
+              ? `O plano FREE inclui ${slotLimit} QR Code dinâmico ativo. Exclua o atual para liberar a vaga ou faça upgrade para o plano PRO.`
+              : `Você atingiu o limite de ${slotLimit} QR Codes estáticos ativos do plano FREE. Exclua um código estático para liberar uma vaga ou faça upgrade para o plano PRO.`;
+            const limitErr: any = new Error(reason);
+            limitErr.code = "LIMIT_REACHED";
+            limitErr.status = 403;
+            limitErr.limit = slotLimit;
+            limitErr.current = activeSlotCount;
+            limitErr.requiredPlan = "PRO";
+            throw limitErr;
+          }
+        } else {
+          const currentMonthStart = userContext.currentMonthStart || new Date();
+          const currentCount = await tx.qRCodeCreationUsage.count({
+            where: {
+              userId: session.id,
+              createdAt: {
+                gte: currentMonthStart,
+              },
+            },
+          });
 
-          const reason = `Você atingiu o limite de ${effectiveLimit} criações do plano ${userContext.plan?.name || "FREE"} neste ciclo. Sua cota renova em ${resetDateStr}.`;
-          const limitErr: any = new Error(reason);
-          limitErr.code = "LIMIT_REACHED";
-          limitErr.status = 403;
-          limitErr.limit = effectiveLimit;
-          limitErr.current = currentCount;
-          limitErr.requiredPlan = userContext.plan?.name === "FREE" ? "PRO" : "BUSINESS";
-          throw limitErr;
+          const effectiveLimit = userContext.currentMonthLimit ?? userContext.plan?.maxQRCodes ?? 5;
+          if (currentCount >= effectiveLimit) {
+            const resetDateStr = userContext.currentMonthEnd
+              ? new Date(userContext.currentMonthEnd).toLocaleDateString("pt-BR")
+              : "o próximo ciclo";
+
+            const reason = `Você atingiu o limite de ${effectiveLimit} criações do plano ${userContext.plan?.name || "FREE"} neste ciclo. Sua cota renova em ${resetDateStr}.`;
+            const limitErr: any = new Error(reason);
+            limitErr.code = "LIMIT_REACHED";
+            limitErr.status = 403;
+            limitErr.limit = effectiveLimit;
+            limitErr.current = currentCount;
+            limitErr.requiredPlan = userContext.plan?.name === "FREE" ? "PRO" : "BUSINESS";
+            throw limitErr;
+          }
         }
       }
 
@@ -333,6 +371,14 @@ export async function POST(req: NextRequest) {
           campaign: true,
         },
       });
+
+      // Se usuário FREE criou o seu 1º QR dinâmico gratuito, registra como ativo escolhido
+      if (userContext.role !== "ADMIN" && userContext.plan?.name === "FREE" && isDynamic) {
+        await tx.user.update({
+          where: { id: session.id },
+          data: { freeDynamicQrId: qrCode.id },
+        });
+      }
 
       // Registra consumo imutável no ledger apenas para planos com cota finita (FREE e PRO)
       // BUSINESS (ilimitado) e ADMIN não consomem cota finita, evitando inflar o ledger

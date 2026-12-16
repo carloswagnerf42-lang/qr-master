@@ -44,7 +44,7 @@ export default function TermsPage() {
             Termos de Uso do Serviço
           </h1>
           <p className="text-xs text-slate-400">
-            Última atualização: Setembro de 2026 • Operado por Master Digital
+            Última atualização: Setembro de 2026 • QR MASTER é uma marca de Carlos Wagner Ferreira (CNPJ 51.876.968/0001-17)
           </p>
         </div>
 
@@ -52,33 +52,44 @@ export default function TermsPage() {
           <section className="space-y-3">
             <h2 className="text-lg font-bold text-white">1. Objeto e Aceitação</h2>
             <p>
-              Estes Termos de Uso regulam a utilização da plataforma online <strong>QR MASTER</strong>, desenvolvida e disponibilizada comercialmente por <strong>Master Digital</strong>. Ao criar uma conta ou utilizar quaisquer serviços de geração, personalização, redirecionamento dinâmico ou análise de QR Codes, o usuário concorda expressamente com as disposições aqui previstas.
+              Estes Termos de Uso regulam a utilização da plataforma online <strong>QR MASTER</strong> (<a href="https://qrmasterdigital.com" className="text-blue-400 hover:underline">qrmasterdigital.com</a>), uma marca de <strong>Carlos Wagner Ferreira</strong>, inscrito no <strong>CNPJ 51.876.968/0001-17</strong>. Ao criar uma conta ou utilizar quaisquer serviços de geração, personalização, redirecionamento dinâmico ou análise de QR Codes, o usuário concorda expressamente com as disposições aqui previstas.
             </p>
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-lg font-bold text-white">2. Descrição dos Planos e Serviços</h2>
+            <h2 className="text-lg font-bold text-white">2. Descrição dos Planos, Cotas e Uso Justo</h2>
             <p>
-              O QR MASTER oferece planos de assinatura em modelo pré-pago por períodos determinados:
+              O QR MASTER oferece acesso gratuito e assinaturas pré-pagas por períodos determinados, sem renovação automática oculta:
             </p>
             <ul className="list-disc pl-5 space-y-1.5 text-slate-400">
-              <li><strong>Plano FREE:</strong> Acesso gratuito para criação de até 5 QR Codes por ciclo mensal, limitados a códigos estáticos e exportação em PNG.</li>
-              <li><strong>Plano PRO:</strong> Disponibiliza até 15 QR Codes por ciclo mensal, incluindo QR Codes dinâmicos com alteração ilimitada de link de destino, relatórios de Analytics, exportação gráfica vetorial (SVG e PDF) e logotipo central personalizado.</li>
-              <li><strong>Plano BUSINESS:</strong> Concede criação comercialmente ilimitada de QR Codes, suporte corporativo prioritário e organização avançada em Campanhas.</li>
+              <li><strong>Plano FREE (R$ 0):</strong> Permite manter <strong>1 QR Code dinâmico ativo</strong> (com link editável a qualquer momento) e até <strong>5 QR Codes estáticos ativos</strong>, com scans ilimitados, download em PNG de alta resolução e Analytics básico (total de scans e distribuição por horário). A exclusão de um QR estático libera vaga para outro estático; a exclusão do dinâmico gratuito libera a vaga do dinâmico. É vedada a criação múltipla ou automatizada de contas para burlar os limites gratuitos, podendo resultar em suspensão preventiva.</li>
+              <li><strong>Plano PRO (R$ 19,90/mês ou R$ 99/ano):</strong> Disponibiliza cota de até <strong>15 novos QR Codes por janela mensal de 30 dias</strong> (inclusive no plano anual). A cota mensal não é cumulativa entre meses e, como proteção antiabuso, a exclusão de um QR Code dentro do mesmo mês não devolve saldo ao limite de criações daquele ciclo. Inclui QR Codes dinâmicos com link editável, Scans ilimitados, módulo de Campanhas, Analytics completo, exportação em PNG, SVG e PDF e logotipo central personalizado.</li>
+              <li><strong>Plano BUSINESS (R$ 29,90/mês ou R$ 199/ano):</strong> Concede criação ilimitada de QR Codes, scans ilimitados, exportação em lote, suporte prioritário e todos os recursos do plano PRO.</li>
             </ul>
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-lg font-bold text-white">3. QR Codes Dinâmicos e Vigência</h2>
+            <h2 className="text-lg font-bold text-white">3. QR Codes Dinâmicos, Vigência e Downgrade</h2>
             <p>
-              A funcionalidade de redirecionamento dinâmico depende da manutenção de uma assinatura ativa nos planos pagos (PRO ou BUSINESS). Caso o período pré-pago expire sem nova contratação, a plataforma reverte a conta para o plano FREE, preservando os códigos criados, porém suspendendo temporariamente os recursos exclusivos de edição e telemetria avançada até a regularização.
+              As assinaturas pagas (PRO ou BUSINESS) operam em regime pré-pago por 30 dias (mensal) ou 365 dias (anual), <strong>sem renovação automática</strong>. Enviamos avisos de vencimento por e-mail (e por WhatsApp somente quando autorizado pelo usuário) em 7, 3, 1 e 0 dias antes do término, cabendo ao usuário optar pela renovação no painel.
             </p>
+            <p>
+              Caso o período pago expire sem renovação, a conta retorna automaticamente ao plano FREE:
+            </p>
+            <ul className="list-disc pl-5 space-y-1.5 text-slate-400">
+              <li>O usuário mantém <strong>1 QR Code dinâmico ativo</strong> no plano FREE (podendo escolher qual preservar no painel; caso não escolha, o sistema mantém provisoriamente o dinâmico com maior volume de scans nos últimos 30 dias, desempatado pelo mais antigo).</li>
+              <li>Os demais QR Codes dinâmicos excedentes ficam pausados em estado neutro de indisponibilidade, sem exclusão de dados e sem exibição de informações do titular ou assinatura, sendo reativados automaticamente em caso de novo upgrade.</li>
+              <li>QR Codes estáticos já criados acima do limite de 5 continuam funcionando normalmente, ficando bloqueadas apenas novas criações estáticas até que o total ativo fique abaixo de 5.</li>
+            </ul>
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-lg font-bold text-white">4. Pagamentos e Cobrança</h2>
+            <h2 className="text-lg font-bold text-white">4. Pagamentos e Garantia de 7 Dias</h2>
             <p>
-              As transações financeiras são processadas de forma segura e criptografada pelo gateway parceiro <strong>Mercado Pago</strong> via Pix ou cartão de crédito. O serviço opera exclusivamente sob a modalidade pré-paga para os períodos de 30 dias (mensal) ou 365 dias (anual), não realizando cobranças automáticas ocultas sem o consentimento do cliente.
+              Os pagamentos são processados de forma criptografada pelo <strong>Mercado Pago</strong> via Pix ou cartão de crédito, sempre sem cobrança automática recorrente não solicitada.
+            </p>
+            <p>
+              Nos termos do art. 49 do Código de Defesa do Consumidor e da garantia comercial do QR MASTER, o usuário autenticado pode solicitar o cancelamento com reembolso integral diretamente no painel em <strong>até 7 (sete) dias corridos</strong> a partir da confirmação do pagamento aprovado mais recente. O pedido é registrado no sistema (bloqueando duplicidades para o mesmo pagamento), confirmado por e-mail e encaminhado à equipe financeira (<a href="mailto:qrmasterdigital@gmail.com" className="text-blue-400 hover:underline">qrmasterdigital@gmail.com</a>). A conferência e devolução no Mercado Pago são executadas manualmente em até <strong>2 (dois) dias úteis</strong>, seguindo o prazo de compensação do Pix ou da operadora do cartão; o retorno da conta ao plano FREE ocorre após a confirmação do reembolso.
             </p>
           </section>
 
@@ -108,7 +119,8 @@ export default function TermsPage() {
 
       {/* Footer */}
       <footer className="border-t border-slate-800 py-6 px-6 text-center text-xs text-slate-500 space-y-2">
-        <p>© 2026 QR MASTER • Master Digital. Todos os direitos reservados.</p>
+        <p>QR MASTER é uma marca de Carlos Wagner Ferreira, CNPJ 51.876.968/0001-17.</p>
+        <p>© 2026 QR MASTER • qrmasterdigital.com • Suporte: qrmasterdigital@gmail.com</p>
         <p>
           <CookiePreferencesButton className="text-slate-400 hover:text-cyan-400 underline transition-colors cursor-pointer" />
         </p>

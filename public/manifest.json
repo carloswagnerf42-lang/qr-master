@@ -1,23 +1,39 @@
 {
-  "name": "QR MASTER — QR Codes Inteligentes",
+  "id": "/dashboard",
+  "name": "QR MASTER — QR Codes Dinâmicos e Estáticos",
   "short_name": "QR MASTER",
-  "description": "Crie QR Codes personalizados e dinâmicos, gerencie seus links e acompanhe resultados em tempo real.",
+  "description": "Acesso rápido ao painel do QR MASTER para criar, editar QR Codes dinâmicos e acompanhar scans.",
   "start_url": "/dashboard",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#050A16",
   "theme_color": "#0A1F44",
+  "lang": "pt-BR",
+  "categories": ["business", "productivity"],
   "icons": [
     {
       "src": "/brand/favicon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/favicon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/brand/favicon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/favicon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/brand/symbol.svg",

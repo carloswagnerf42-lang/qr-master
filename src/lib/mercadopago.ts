@@ -720,6 +720,7 @@ export async function processMercadoPagoNotification(
 
         // Upsert de assinatura ativa com período exato
         // Mercado Pago não utiliza gatewayCustomerId, evitando colisão com a constraint única
+        const paidAt = payment.date_approved ? new Date(payment.date_approved) : now;
         await tx.subscription.upsert({
           where: { userId },
           create: {
@@ -728,6 +729,11 @@ export async function processMercadoPagoNotification(
             gateway: "mercadopago",
             gatewayCustomerId: null,
             gatewaySubscriptionId: gatewaySubId,
+            lastPaymentId: pid,
+            lastPaidAt: paidAt,
+            lastBillingCycle: isYearly ? "year" : "month",
+            reminderStagesSent: "",
+            reminderPeriodRef: periodEnd,
             status: "ACTIVE",
             currentPeriodStart: now,
             currentPeriodEnd: periodEnd,
@@ -737,6 +743,11 @@ export async function processMercadoPagoNotification(
             gateway: "mercadopago",
             gatewayCustomerId: null,
             gatewaySubscriptionId: gatewaySubId,
+            lastPaymentId: pid,
+            lastPaidAt: paidAt,
+            lastBillingCycle: isYearly ? "year" : "month",
+            reminderStagesSent: "",
+            reminderPeriodRef: periodEnd,
             status: "ACTIVE",
             currentPeriodStart: now,
             currentPeriodEnd: periodEnd,
@@ -846,6 +857,17 @@ export async function processMercadoPagoNotification(
             });
           }
 
+          await tx.refundRequest.updateMany({
+            where: {
+              paymentId: pid,
+              status: "PENDING",
+            },
+            data: {
+              status: "COMPLETED",
+              processedAt: new Date(),
+            },
+          });
+
           await tx.activityLog.create({
             data: {
               userId: sub.userId,
@@ -944,6 +966,17 @@ export async function processMercadoPagoNotification(
               data: { planId: freePlan.id },
             });
           }
+
+          await tx.refundRequest.updateMany({
+            where: {
+              paymentId: pid,
+              status: "PENDING",
+            },
+            data: {
+              status: "COMPLETED",
+              processedAt: new Date(),
+            },
+          });
 
           await tx.activityLog.create({
             data: {

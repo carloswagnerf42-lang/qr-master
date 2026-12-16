@@ -8,7 +8,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Política de Privacidade",
-  description: "Política de Privacidade e conformidade com a LGPD da plataforma QR MASTER (Master Digital).",
+  description: "Política de Privacidade e conformidade com a LGPD da plataforma QR MASTER (Carlos Wagner Ferreira).",
   alternates: {
     canonical: "/privacy",
   },
@@ -44,15 +44,15 @@ export default function PrivacyPage() {
             Política de Privacidade
           </h1>
           <p className="text-xs text-slate-400">
-            Última atualização: Setembro de 2026 • Operado por Master Digital
+            Última atualização: Setembro de 2026 • QR MASTER é uma marca de Carlos Wagner Ferreira (CNPJ 51.876.968/0001-17)
           </p>
         </div>
 
         <div className="space-y-8 text-sm text-slate-300 leading-relaxed border-t border-slate-800 pt-8">
           <section className="space-y-3">
-            <h2 className="text-lg font-bold text-white">1. Princípios de Privacidade</h2>
+            <h2 className="text-lg font-bold text-white">1. Princípios de Privacidade e Controlador</h2>
             <p>
-              A <strong>Master Digital</strong>, desenvolvedora da plataforma <strong>QR MASTER</strong>, adota como princípio basilar o respeito à privacidade e a proteção de dados pessoais, em estrita conformidade com a Lei Geral de Proteção de Dados Pessoais (LGPD - Lei nº 13.709/2018).
+              A plataforma <strong>QR MASTER</strong> (<a href="https://qrmasterdigital.com" className="text-cyan-400 hover:underline">qrmasterdigital.com</a>), marca de <strong>Carlos Wagner Ferreira</strong> (CNPJ <strong>51.876.968/0001-17</strong>), adota como princípio basilar o respeito à privacidade e a proteção de dados pessoais, em estrita conformidade com a Lei Geral de Proteção de Dados Pessoais (LGPD - Lei nº 13.709/2018).
             </p>
           </section>
 
@@ -63,9 +63,10 @@ export default function PrivacyPage() {
             </p>
             <ul className="list-disc pl-5 space-y-1.5 text-slate-400">
               <li>Nome e sobrenome para identificação da conta;</li>
-              <li>Endereço de e-mail comercial para autenticação e comunicações transacionais;</li>
+              <li>Endereço de e-mail comercial para autenticação, comunicações transacionais e avisos de vencimento de assinatura;</li>
               <li>Senha protegida com criptografia irreversível por hash (bcrypt salt);</li>
-              <li>Nome da empresa ou projeto (opcional).</li>
+              <li>Telefone WhatsApp (opcional) e registro explícito de consentimento caso o usuário opte por receber avisos de vencimento via WhatsApp;</li>
+              <li>Nome da empresa ou projeto e parâmetros de origem da visita (UTM) para medição interna de conversão.</li>
             </ul>
           </section>
 
@@ -124,9 +125,13 @@ export default function PrivacyPage() {
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-lg font-bold text-white">6. Seus Direitos (LGPD)</h2>
+            <h2 className="text-lg font-bold text-white">6. Seus Direitos (LGPD) e Canal Oficial</h2>
             <p>
-              Em cumprimento ao Artigo 18 da LGPD, você possui o direito de confirmar a existência de tratamento, acessar seus dados, solicitar a correção de dados incompletos ou a exclusão definitiva da sua conta e de todos os seus QR Codes gerados diretamente pelas configurações do painel ou mediante solicitação ao nosso canal oficial:{" "}
+              Em cumprimento ao Artigo 18 da LGPD, você possui o direito de confirmar a existência de tratamento, acessar seus dados, revogar consentimentos (como avisos por WhatsApp ou cookies analíticos), solicitar a correção de dados incompletos ou a exclusão definitiva da sua conta e de todos os seus QR Codes diretamente pelas configurações do painel ou mediante solicitação ao nosso e-mail oficial{" "}
+              <a href="mailto:qrmasterdigital@gmail.com" className="text-cyan-400 hover:underline font-semibold">
+                qrmasterdigital@gmail.com
+              </a>{" "}
+              ou WhatsApp{" "}
               <a
                 href="https://wa.me/5531985029353?text=Ol%C3%A1!%20Solicito%20informa%C3%A7%C3%B5es%20sobre%20meus%20dados%20pessoais%20no%20QR%20MASTER."
                 target="_blank"
@@ -142,7 +147,8 @@ export default function PrivacyPage() {
 
       {/* Footer */}
       <footer className="border-t border-slate-800 py-6 px-6 text-center text-xs text-slate-500 space-y-2">
-        <p>© 2026 QR MASTER • Master Digital. Todos os direitos reservados.</p>
+        <p>QR MASTER é uma marca de Carlos Wagner Ferreira, CNPJ 51.876.968/0001-17.</p>
+        <p>© 2026 QR MASTER • qrmasterdigital.com • Suporte: qrmasterdigital@gmail.com</p>
         <p>
           <CookiePreferencesButton className="text-slate-400 hover:text-cyan-400 underline transition-colors cursor-pointer" />
         </p>

@@ -30,10 +30,13 @@ async function runButtonTests() {
   const registerCode = fs.readFileSync(registerPagePath, "utf-8");
 
   // 1. GoogleSignInButton implementation checks
-  assert(buttonCode.includes('href="/api/auth/google"'), "Botão possui href direto para '/api/auth/google'");
   assert(
-    buttonCode.includes('window.location.href = "/api/auth/google"'),
-    "Botão executa navegação via window.location.href = '/api/auth/google' no clique"
+    buttonCode.includes('"/api/auth/google"') && buttonCode.includes("href={authHref}"),
+    "Botão possui href direto para '/api/auth/google' (com suporte opcional a nextPath)"
+  );
+  assert(
+    buttonCode.includes("window.location.href = authHref"),
+    "Botão executa navegação via window.location.href = authHref no clique"
   );
   assert(
     buttonCode.includes('"Cadastrar com Google"') && buttonCode.includes('"Entrar com Google"'),

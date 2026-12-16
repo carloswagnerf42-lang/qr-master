@@ -6,6 +6,8 @@ import { prisma } from "@/lib/db";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
 export async function GET(req: NextRequest) {
   try {
     const session = await getSession(req);
@@ -13,7 +15,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
     }
 
-    const [userContext, availablePlans] = await Promise.all([
+    const [userContext, availablePlans, latestRefundRequest] = await Promise.all([
       getUserPlanAndUsage(session.id),
       prisma.plan.findMany({
         orderBy: { priceMonth: "asc" },
@@ -25,6 +27,7 @@ export async function GET(req: NextRequest) {
           priceYear: true,
           maxQRCodes: true,
           maxQRCodesYear: true,
+          maxDynamicQRs: true,
           dynamicQRs: true,
           analytics: true,
           exportSvg: true,
@@ -32,6 +35,10 @@ export async function GET(req: NextRequest) {
           customLogo: true,
           campaigns: true,
         },
+      }),
+      prisma.refundRequest.findFirst({
+        where: { userId: session.id },
+        orderBy: { requestedAt: "desc" },
       }),
     ]);
 
@@ -42,6 +49,21 @@ export async function GET(req: NextRequest) {
     const sub = userContext.subscription;
     const isActive = isSubscriptionActive(sub);
 
+    const lastPaymentId = sub?.lastPaymentId || (sub?.gateway === "mercadopago" ? sub?.gatewaySubscriptionId : null) || null;
+    const lastPaidAt = sub?.lastPaidAt ? new Date(sub.lastPaidAt) : null;
+    const withinSevenDays = Boolean(
+      isActive &&
+        lastPaidAt &&
+        Date.now() - lastPaidAt.getTime() <= SEVEN_DAYS_MS &&
+        Date.now() - lastPaidAt.getTime() >= 0
+    );
+
+    const hasPendingRefundForPayment = Boolean(
+      latestRefundRequest &&
+        lastPaymentId &&
+        latestRefundRequest.paymentId === lastPaymentId
+    );
+
     return NextResponse.json({
       plan: userContext.plan,
       availablePlans,
@@ -50,6 +72,9 @@ export async function GET(req: NextRequest) {
             id: sub.id,
             status: sub.status,
             gateway: sub.gateway,
+            lastPaymentId,
+            lastPaidAt: sub.lastPaidAt || null,
+            lastBillingCycle: sub.lastBillingCycle || (userContext.isYearly ? "year" : "month"),
             currentPeriodStart: sub.currentPeriodStart,
             currentPeriodEnd: sub.currentPeriodEnd,
             cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
@@ -61,11 +86,33 @@ export async function GET(req: NextRequest) {
               sub.gatewayCustomerId.trim().length > 0,
           }
         : null,
+      refund: {
+        eligible: withinSevenDays && !hasPendingRefundForPayment && Boolean(lastPaymentId),
+        withinSevenDays,
+        lastPaymentId,
+        lastPaidAt: sub?.lastPaidAt || null,
+        deadlineAt: lastPaidAt ? new Date(lastPaidAt.getTime() + SEVEN_DAYS_MS).toISOString() : null,
+        latestRequest: latestRefundRequest
+          ? {
+              id: latestRefundRequest.id,
+              paymentId: latestRefundRequest.paymentId,
+              status: latestRefundRequest.status,
+              requestedAt: latestRefundRequest.requestedAt,
+              processedAt: latestRefundRequest.processedAt,
+            }
+          : null,
+      },
       usage: {
         qrCodes: userContext.qrCodeCount,
         maxQRCodes: userContext.plan?.maxQRCodes ?? 5,
         remainingQRCodes: Math.max(0, (userContext.plan?.maxQRCodes ?? 5) - userContext.qrCodeCount),
         totalQrCodes: userContext.totalQrCodeCount || 0,
+        activeStaticCount: userContext.activeStaticCount ?? 0,
+        activeDynamicCount: userContext.activeDynamicCount ?? 0,
+        maxStaticQRs: userContext.maxStaticQRs ?? 5,
+        maxDynamicQRs: userContext.maxDynamicQRs ?? null,
+        resolvedFreeDynamicQrId: userContext.resolvedFreeDynamicQrId ?? null,
+        analyticsTier: userContext.analyticsTier ?? "full",
         isYearly: Boolean(userContext.isYearly),
         currentMonthStart: userContext.currentMonthStart || null,
         currentMonthEnd: userContext.currentMonthEnd || null,

@@ -18,6 +18,12 @@ model User {
   phone         String?
   avatarUrl     String?
   planId        String?
+  freeDynamicQrId String?
+  utmSource     String?
+  utmMedium     String?
+  utmCampaign   String?
+  utmTerm       String?
+  utmContent    String?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
@@ -29,6 +35,7 @@ model User {
   multiLinks    MultiLinkPage[]
   activityLogs  ActivityLog[]
   subscription  Subscription?
+  refundRequests RefundRequest[]
   generatedFiles GeneratedFile[]
   accounts      AuthAccount[]
   passwordResetTokens PasswordResetToken[]
@@ -47,6 +54,8 @@ model UserSettings {
   notifyWeeklyReport Boolean @default(true)
   notifyLimitAlert  Boolean  @default(true)
   analyticsConsent  Boolean  @default(true)
+  whatsappConsent   Boolean  @default(false)
+  whatsappConsentAt DateTime?
   dataRetentionDays Int      @default(365)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
@@ -62,6 +71,7 @@ model Plan {
   priceYear   Float          @default(0)
   maxQRCodes  Int            @default(5)
   maxQRCodesYear Int?        @default(15)
+  maxDynamicQRs Int?         // Limite de QRs dinâmicos ativos (ex: 1 no FREE, null = sem limite separado)
   dynamicQRs  Boolean        @default(false)
   analytics   Boolean        @default(false)
   exportSvg   Boolean        @default(false)
@@ -79,10 +89,15 @@ model Subscription {
   id                    String    @id @default(cuid())
   userId                String    @unique
   planId                String
-  status                String    @default("ACTIVE") // ACTIVE, PAST_DUE, CANCELED, INCOMPLETE
-  gateway               String    @default("stripe") // stripe, asaas, manual
+  status                String    @default("ACTIVE") // ACTIVE, PAST_DUE, CANCELED, INCOMPLETE, REFUNDED, CHARGED_BACK
+  gateway               String    @default("stripe") // stripe, mercadopago, manual
   gatewayCustomerId     String?   @unique
   gatewaySubscriptionId String?   @unique
+  lastPaymentId         String?
+  lastPaidAt            DateTime?
+  lastBillingCycle      String?   // month, year
+  reminderStagesSent    String    @default("") // Ex: "7,3,1,0" para o ciclo vigente
+  reminderPeriodRef     DateTime? // Referência de currentPeriodEnd dos lembretes enviados
   currentPeriodStart    DateTime  @default(now())
   currentPeriodEnd      DateTime
   cancelAtPeriodEnd     Boolean   @default(false)
@@ -96,6 +111,7 @@ model Subscription {
   @@index([gatewayCustomerId])
   @@index([gatewaySubscriptionId])
   @@index([status])
+  @@index([currentPeriodEnd])
 }
 
 model WebhookEvent {
@@ -350,5 +366,26 @@ model QRCodeCreationUsage {
   @@index([userId])
   @@index([userId, createdAt])
   @@index([createdAt])
+}
+
+model RefundRequest {
+  id             String    @id @default(cuid())
+  userId         String
+  subscriptionId String?
+  paymentId      String    @unique
+  planName       String?
+  amountPaid     Float?
+  reason         String?
+  status         String    @default("PENDING") // PENDING, COMPLETED, REJECTED
+  paidAt         DateTime
+  requestedAt    DateTime  @default(now())
+  processedAt    DateTime?
+  adminNotes     String?
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@index([requestedAt])
 }
 

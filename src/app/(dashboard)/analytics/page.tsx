@@ -33,25 +33,26 @@ import {
 import { Header } from "@/components/layout/Header";
 
 interface AnalyticsResponse {
+  tier?: "basic" | "full";
   metrics: {
     totalScans: number;
-    dailyAverage: number;
-    maxDayScans: number;
-    maxDayDate: string | null;
-    previousScansCount: number;
-    growthPercentage: number | null;
-    growthStatus: "positive" | "negative" | "neutral" | "no_previous_data";
-    growthLabel: string;
-    conversionRate: number | null;
-    conversionStatus: string;
-    conversionLabel: string;
+    dailyAverage?: number;
+    maxDayScans?: number;
+    maxDayDate?: string | null;
+    previousScansCount?: number;
+    growthPercentage?: number | null;
+    growthStatus?: "positive" | "negative" | "neutral" | "no_previous_data";
+    growthLabel?: string;
+    conversionRate?: number | null;
+    conversionStatus?: string;
+    conversionLabel?: string;
   };
-  timeline: Array<{ date: string; scans: number }>;
-  deviceData: Array<{ name: string; value: number }>;
-  osData: Array<{ name: string; value: number }>;
-  browserData: Array<{ name: string; value: number }>;
+  timeline?: Array<{ date: string; scans: number }>;
+  deviceData?: Array<{ name: string; value: number }>;
+  osData?: Array<{ name: string; value: number }>;
+  browserData?: Array<{ name: string; value: number }>;
   hourlyDistribution: Array<{ hour: string; scans: number }>;
-  topQRs: Array<{ id: string; name: string; scanCount: number; type: string }>;
+  topQRs?: Array<{ id: string; name: string; scanCount: number; type: string }>;
 }
 
 const PIE_COLORS = ["#4f46e5", "#06b6d4", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6"];
@@ -153,6 +154,61 @@ export default function AnalyticsPage() {
               </div>
             </div>
 
+            {data?.tier === "basic" ? (
+              <>
+                <div className="p-4 sm:p-5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
+                      <BarChart3 className="w-4 h-4" />
+                      <span>Analytics Básico (Plano FREE)</span>
+                    </span>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Você visualiza o <strong>Total de Scans</strong> e a <strong>Distribuição por Horário</strong>. Dispositivos, sistemas operacionais, navegadores e comparativos históricos estão disponíveis no PRO e BUSINESS.
+                    </p>
+                  </div>
+                  <Link
+                    href="/settings?tab=plan"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-sm shrink-0"
+                  >
+                    <span>Liberar Analytics Completo</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+
+                {/* Card único básico: Total de Scans */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                  <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between min-w-0">
+                    <div>
+                      <span className="text-xs text-slate-400 font-semibold uppercase tracking-wider block">
+                        Total de Scans
+                      </span>
+                      <p className="text-3xl font-extrabold text-slate-900 dark:text-white mt-1">
+                        {loading ? "..." : data?.metrics.totalScans ?? 0}
+                      </p>
+                    </div>
+                    <span className="text-[11px] text-slate-400 mt-2 block">
+                      No período selecionado
+                    </span>
+                  </div>
+
+                  {["Evolução Temporal", "Dispositivos & SO", "Navegadores & Comparativos"].map((lockedTitle) => (
+                    <div
+                      key={lockedTitle}
+                      className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-dashed border-slate-300 dark:border-slate-700 flex flex-col justify-between min-w-0"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-600 dark:text-slate-300">{lockedTitle}</span>
+                        <Lock className="w-4 h-4 text-amber-500 shrink-0" />
+                      </div>
+                      <span className="text-[11px] text-slate-400 mt-3 block">
+                        Exclusivo dos planos PRO e BUSINESS
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+            <>
             {/* 4 Cards de Métricas do Período */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
               <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between min-w-0">
@@ -390,6 +446,8 @@ export default function AnalyticsPage() {
                 )}
               </div>
             </div>
+            </>
+            )}
 
             {/* Mapa de Calor / Distribuição Horária (00h às 23h - Section 28) */}
             <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4 min-w-0 overflow-hidden">

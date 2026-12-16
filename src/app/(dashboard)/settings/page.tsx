@@ -36,7 +36,17 @@ import { useToast } from "@/components/ui/Toast";
 import { calculateAnnualDiscountPercent } from "@/lib/permissions";
 import { QRCodeRenderer } from "@/components/qr/QRCodeRenderer";
 import { useSearchParams } from "next/navigation";
-import { trackUpgradeIntent, trackBeginCheckout } from "@/lib/analytics";
+import {
+  trackUpgradeIntent,
+  trackBeginCheckout,
+  trackPurchaseCompleted,
+  trackRefundRequested,
+} from "@/lib/analytics";
+import {
+  clearPendingPlanSelection,
+  parseBillingCycle,
+  parsePlanCode,
+} from "@/lib/plan-catalog";
 
 function SettingsContent() {
   const toast = useToast();
@@ -86,6 +96,11 @@ function SettingsContent() {
     maxQRCodes: number;
     remainingQRCodes: number;
     totalQrCodes?: number;
+    activeStaticCount?: number;
+    activeDynamicCount?: number;
+    maxStaticQRs?: number;
+    maxDynamicQRs?: number | null;
+    analyticsTier?: "basic" | "full";
     isYearly?: boolean;
     currentMonthStart?: string | Date | null;
     currentMonthEnd?: string | Date | null;
@@ -94,6 +109,9 @@ function SettingsContent() {
     id?: string;
     status: string;
     gateway?: string;
+    lastPaymentId?: string | null;
+    lastPaidAt?: string | null;
+    lastBillingCycle?: string | null;
     currentPeriodStart?: string;
     currentPeriodEnd?: string;
     cancelAtPeriodEnd?: boolean;
@@ -101,7 +119,19 @@ function SettingsContent() {
     isActive?: boolean;
     hasCustomerPortal?: boolean;
   } | null>(null);
-  const [startingCheckout, setStartingCheckout] = useState<string | null>(null);
+  const [refundInfo, setRefundInfo] = useState<{
+    eligible: boolean;
+    withinSevenDays: boolean;
+    lastPaymentId: string | null;
+    lastPaidAt: string | null;
+    deadlineAt: string | null;
+    latestRequest: { id: string; status: string; createdAt: string } | null;
+  } | null>(null);
+  const [showRefundForm, setShowRefundForm] = useState(false);
+  const [refundReason, setRefundReason] = useState("");
+  const [requestingRefund, setRequestingRefund] = useState(false);
+  const autoCheckoutHandledRef = useRef(false);
+  const [startingCheckout] = useState<string | null>(null);
   const [openingPortal, setOpeningPortal] = useState(false);
 
   // Estados do Modal de Checkout com 2 Opções (Pix Interno vs Cartão Mercado Pago)
@@ -137,6 +167,7 @@ function SettingsContent() {
   const [notifyScans, setNotifyScans] = useState(true);
   const [notifyWeekly, setNotifyWeekly] = useState(true);
   const [notifyLimits, setNotifyLimits] = useState(true);
+  const [whatsappConsent, setWhatsappConsent] = useState(false);
   const [retentionDays, setRetentionDays] = useState(365);
   const [consent, setConsent] = useState(true);
   const [language, setLanguage] = useState("pt-BR");
@@ -184,6 +215,7 @@ function SettingsContent() {
             setNotifyScans(data.user.settings.notifyNewScans ?? true);
             setNotifyWeekly(data.user.settings.notifyWeeklyReport ?? true);
             setNotifyLimits(data.user.settings.notifyLimitAlert ?? true);
+            setWhatsappConsent(data.user.settings.whatsappConsent ?? false);
             setConsent(data.user.settings.analyticsConsent ?? true);
             setRetentionDays(data.user.settings.dataRetentionDays ?? 365);
             setLanguage(data.user.settings.language || "pt-BR");
@@ -210,6 +242,9 @@ function SettingsContent() {
           }
           if (billingData.usage) {
             setUsage(billingData.usage);
+          }
+          if (billingData.refund !== undefined) {
+            setRefundInfo(billingData.refund);
           }
         }
       } catch {
@@ -265,10 +300,14 @@ function SettingsContent() {
     }
   }, [activeTab, loadUserData]);
 
-  // Tratamento de URLs de retorno de pagamento e seleção de aba via querystring
+  // Tratamento de URLs de retorno de pagamento, autoCheckout pós-cadastro e seleção de aba
   useEffect(() => {
-    const tab = searchParams?.get("tab") || (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tab") : null);
-    const payment = searchParams?.get("payment") || (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("payment") : null);
+    const query = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    const tab = searchParams?.get("tab") || query?.get("tab") || null;
+    const payment = searchParams?.get("payment") || query?.get("payment") || null;
+    const rawPlan = searchParams?.get("plan") || query?.get("plan") || null;
+    const rawCycle = searchParams?.get("cycle") || query?.get("cycle") || null;
+    const autoCheckout = searchParams?.get("autoCheckout") || query?.get("autoCheckout") || null;
 
     const validTabs: Array<"account" | "appearance" | "notifications" | "privacy" | "security" | "plan"> = [
       "account",
@@ -279,10 +318,33 @@ function SettingsContent() {
       "plan",
     ];
 
-    if (tab === "plan" || payment) {
+    if (tab === "plan" || payment || autoCheckout === "1") {
       setActiveTab("plan");
     } else if (tab && validTabs.includes(tab as any)) {
       setActiveTab(tab as any);
+    }
+
+    if (rawCycle) {
+      setBillingCycle(parseBillingCycle(rawCycle));
+    }
+
+    if (autoCheckout === "1" && rawPlan && !autoCheckoutHandledRef.current && !loading) {
+      const targetPlan = parsePlanCode(rawPlan);
+      const targetCycle = parseBillingCycle(rawCycle);
+      if (targetPlan === "PRO" || targetPlan === "BUSINESS") {
+        autoCheckoutHandledRef.current = true;
+        setBillingCycle(targetCycle);
+        setSelectedPlanForCheckout(targetPlan);
+        setCheckoutStep("select");
+        setPixData(null);
+        setPixError(null);
+        setCheckoutModalOpen(true);
+        clearPendingPlanSelection();
+        trackUpgradeIntent({
+          plan_tier: targetPlan.toLowerCase() as "pro" | "business",
+          billing_cycle: targetCycle === "year" ? "annual" : "monthly",
+        });
+      }
     }
 
     if (payment === "success") {
@@ -290,6 +352,7 @@ function SettingsContent() {
         "Pagamento Confirmado!",
         "Seu plano foi atualizado com sucesso! Aproveite todos os recursos."
       );
+      clearPendingPlanSelection();
       loadUserData(true);
       if (typeof window !== "undefined") {
         window.history.replaceState({}, "", window.location.pathname + "?tab=plan");
@@ -303,7 +366,7 @@ function SettingsContent() {
         window.history.replaceState({}, "", window.location.pathname + "?tab=plan");
       }
     }
-  }, [searchParams, loadUserData, toast]);
+  }, [searchParams, loadUserData, toast, loading]);
 
   // Preço do plano selecionado para o modal de checkout
   const getSelectedPlanPrice = () => {
@@ -455,6 +518,13 @@ function SettingsContent() {
           if (data.isApproved) {
             clearInterval(interval);
             setCheckoutStep("success");
+            clearPendingPlanSelection();
+            trackPurchaseCompleted({
+              value: pixData.price || getSelectedPlanPrice(),
+              transaction_id: String(pixData.paymentId),
+              plan_tier: selectedPlanForCheckout.toLowerCase() as "pro" | "business",
+              billing_cycle: billingCycle === "year" ? "annual" : "monthly",
+            });
             loadUserData(true);
             toast.success("Pagamento Confirmado!", "Seu plano foi ativado com sucesso!");
           }
@@ -482,6 +552,13 @@ function SettingsContent() {
       const data = await res.json();
       if (res.ok && data.isApproved) {
         setCheckoutStep("success");
+        clearPendingPlanSelection();
+        trackPurchaseCompleted({
+          value: pixData.price || getSelectedPlanPrice(),
+          transaction_id: String(pixData.paymentId),
+          plan_tier: selectedPlanForCheckout.toLowerCase() as "pro" | "business",
+          billing_cycle: billingCycle === "year" ? "annual" : "monthly",
+        });
         loadUserData(true);
         toast.success("Pagamento Confirmado!", "Seu plano foi ativado com sucesso!");
       } else {
@@ -521,6 +598,36 @@ function SettingsContent() {
       toast.error("Erro de conexão", "Falha ao conectar com o portal de faturamento.");
     } finally {
       setOpeningPortal(false);
+    }
+  };
+
+  const handleRequestRefund = async () => {
+    setRequestingRefund(true);
+    try {
+      const res = await fetch("/api/billing/refund", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: refundReason.trim() || undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error("Não foi possível registrar", data.error || "Tente novamente ou fale com o suporte.");
+        return;
+      }
+      toast.success(
+        "Solicitação de reembolso registrada",
+        "Enviamos a confirmação por e-mail. O reembolso manual no Mercado Pago ocorre em até 2 dias úteis."
+      );
+      if (userPlan?.name === "PRO" || userPlan?.name === "BUSINESS") {
+        trackRefundRequested(userPlan.name.toLowerCase() as "pro" | "business");
+      }
+      setShowRefundForm(false);
+      setRefundReason("");
+      await loadUserData(false);
+    } catch {
+      toast.error("Erro de conexão", "Falha ao registrar solicitação de reembolso.");
+    } finally {
+      setRequestingRefund(false);
     }
   };
 
@@ -616,6 +723,7 @@ function SettingsContent() {
             notifyNewScans: notifyScans,
             notifyWeeklyReport: notifyWeekly,
             notifyLimitAlert: notifyLimits,
+            whatsappConsent,
           },
         }),
       });
@@ -1070,6 +1178,21 @@ function SettingsContent() {
                     className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
                   />
                 </label>
+
+                <label className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs font-medium cursor-pointer gap-3">
+                  <div>
+                    <p className="font-semibold text-slate-800 dark:text-slate-200">Avisos de Vencimento no WhatsApp</p>
+                    <p className="text-slate-400">
+                      Autorizo receber avisos em 7, 3, 1 e 0 dias antes do vencimento pelo WhatsApp cadastrado ({userPhone || "informe na aba Conta"}). Sem renovação automática.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={whatsappConsent}
+                    onChange={(e) => setWhatsappConsent(e.target.checked)}
+                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 shrink-0"
+                  />
+                </label>
               </div>
 
               <div className="pt-2">
@@ -1294,39 +1417,81 @@ function SettingsContent() {
 
               {/* Medidor de Uso Real de QR Codes */}
               <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
-                <div className="flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-200">
-                  <span>Cota de Criação do Mês:</span>
-                  <span>
-                    {(usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 5) > 9999
-                      ? "Criações Ilimitadas"
-                      : `${usage?.qrCodes || 0} de ${usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 5} criados este mês`}
-                  </span>
-                </div>
-                {(usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 5) <= 9999 && (
-                  <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full bg-indigo-600 rounded-full transition-all"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          Math.round(((usage?.qrCodes || 0) / (usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 5)) * 100)
-                        )}%`,
-                      }}
-                    />
-                  </div>
+                {userPlan?.name === "FREE" ? (
+                  <>
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-200">
+                      <span>Vagas Ativas no Plano FREE:</span>
+                      <span>
+                        {usage?.activeDynamicCount ?? 0}/{usage?.maxDynamicQRs ?? 1} dinâmico • {usage?.activeStaticCount ?? 0}/{usage?.maxStaticQRs ?? 5} estáticos
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 space-y-1.5">
+                        <div className="flex justify-between text-[11px] font-semibold">
+                          <span>QR Dinâmico Ativo</span>
+                          <span>{usage?.activeDynamicCount ?? 0} de {usage?.maxDynamicQRs ?? 1}</span>
+                        </div>
+                        <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                          <div
+                            className="h-full bg-cyan-500 rounded-full transition-all"
+                            style={{ width: `${Math.min(100, ((usage?.activeDynamicCount ?? 0) / (usage?.maxDynamicQRs ?? 1)) * 100)}%` }}
+                          />
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 space-y-1.5">
+                        <div className="flex justify-between text-[11px] font-semibold">
+                          <span>QR Estáticos Ativos</span>
+                          <span>{usage?.activeStaticCount ?? 0} de {usage?.maxStaticQRs ?? 5}</span>
+                        </div>
+                        <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                          <div
+                            className="h-full bg-indigo-600 rounded-full transition-all"
+                            style={{ width: `${Math.min(100, ((usage?.activeStaticCount ?? 0) / (usage?.maxStaticQRs ?? 5)) * 100)}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      No FREE o limite funciona por vagas ativas: excluir um QR libera a respectiva vaga para criar outro.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-200">
+                      <span>Cota de Criação do Mês:</span>
+                      <span>
+                        {(usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 15) > 9999
+                          ? "Criações Ilimitadas"
+                          : `${usage?.qrCodes || 0} de ${usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 15} criados neste ciclo mensal`}
+                      </span>
+                    </div>
+                    {(usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 15) <= 9999 && (
+                      <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full bg-indigo-600 rounded-full transition-all"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.round(((usage?.qrCodes || 0) / (usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 15)) * 100)
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    )}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] text-slate-500">
+                      <span>
+                        {(usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 15) > 9999
+                          ? "Você pode gerar quantos QR Codes precisar sem restrições mensais."
+                          : `${usage?.remainingQRCodes !== undefined
+                              ? usage.remainingQRCodes
+                              : Math.max(0, (usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 15) - (usage?.qrCodes || 0))} QR(s) restantes no mês atual (não cumulativo; exclusões não devolvem cota).`}
+                      </span>
+                      <span>
+                        {usage?.totalQrCodes !== undefined && `Total no acervo: ${usage.totalQrCodes} QR(s)`}
+                      </span>
+                    </div>
+                  </>
                 )}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] text-slate-500">
-                  <span>
-                    {(usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 5) > 9999
-                      ? "Você pode gerar quantos QR Codes precisar sem restrições mensais."
-                      : `${usage?.remainingQRCodes !== undefined
-                          ? usage.remainingQRCodes
-                          : Math.max(0, (usage?.maxQRCodes ?? userPlan?.maxQRCodes ?? 5) - (usage?.qrCodes || 0))} QR(s) restantes para criar no ciclo atual.`}
-                  </span>
-                  <span>
-                    {usage?.totalQrCodes !== undefined && `Total acumulado no acervo: ${usage.totalQrCodes} QR(s)`}
-                  </span>
-                </div>
               </div>
 
               {/* Tabela de Recursos Liberados no seu Plano */}
@@ -1342,25 +1507,25 @@ function SettingsContent() {
                         <div className="p-3 rounded-xl bg-emerald-500/5 dark:bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2">
                           <Check className="w-4 h-4 text-emerald-500 shrink-0" />
                           <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            QR Codes Estáticos (até 5/mês)
+                            1 QR Dinâmico Gratuito (link editável)
                           </span>
                         </div>
                         <div className="p-3 rounded-xl bg-emerald-500/5 dark:bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2">
                           <Check className="w-4 h-4 text-emerald-500 shrink-0" />
                           <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            Download em Imagem PNG
+                            5 QR Codes Estáticos Ativos
                           </span>
                         </div>
                         <div className="p-3 rounded-xl bg-emerald-500/5 dark:bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2">
                           <Check className="w-4 h-4 text-emerald-500 shrink-0" />
                           <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            Organização em Categorias
+                            Analytics Básico (scans e horários)
                           </span>
                         </div>
                         <div className="p-3 rounded-xl bg-emerald-500/5 dark:bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2">
                           <Check className="w-4 h-4 text-emerald-500 shrink-0" />
                           <span className="font-semibold text-slate-800 dark:text-slate-200">
-                            Histórico de Criações
+                            Download PNG + Scans Ilimitados
                           </span>
                         </div>
                       </>
@@ -1441,7 +1606,7 @@ function SettingsContent() {
                         <div className="flex items-center gap-2">
                           <Lock className="w-4 h-4 text-amber-500 shrink-0" />
                           <span className="text-slate-600 dark:text-slate-400">
-                            QR Codes Dinâmicos
+                            Até 15 QR/mês ou Ilimitados
                           </span>
                         </div>
                         <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400">
@@ -1453,7 +1618,7 @@ function SettingsContent() {
                         <div className="flex items-center gap-2">
                           <Lock className="w-4 h-4 text-amber-500 shrink-0" />
                           <span className="text-slate-600 dark:text-slate-400">
-                            Gráficos de Analytics
+                            Analytics Completo (dispositivos/SO)
                           </span>
                         </div>
                         <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400">
@@ -1656,33 +1821,132 @@ function SettingsContent() {
                       </div>
                       <p className="text-xs text-slate-500 mt-1">
                         {subscription.cancelAtPeriodEnd
-                          ? `Cancelamento agendado. Seu acesso permanecerá liberado até ${new Date(
+                          ? `Vigência encerrando em ${new Date(
                               subscription.currentPeriodEnd || Date.now()
-                            ).toLocaleDateString("pt-BR")}.`
+                            ).toLocaleDateString("pt-BR")}. Sem renovação automática.`
                           : subscription.status === "PAST_DUE"
-                          ? "Houve uma falha na renovação da sua assinatura. Você está no período de tolerância de 5 dias."
-                          : `Próxima renovação automática em: ${new Date(
+                          ? "Houve uma pendência na cobrança da sua assinatura."
+                          : `Vencimento em ${new Date(
                               subscription.currentPeriodEnd || Date.now()
-                            ).toLocaleDateString("pt-BR")}.`}
+                            ).toLocaleDateString("pt-BR")} • Sem renovação automática (enviamos avisos por e-mail em 7, 3, 1 e 0 dias antes).`}
                       </p>
                     </div>
 
-                    {subscription.hasCustomerPortal && (
-                      <button
-                        type="button"
-                        onClick={handleOpenPortal}
-                        disabled={openingPortal}
-                        className="px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-indigo-600 dark:text-indigo-400 shadow-sm flex items-center gap-2 disabled:opacity-60 transition-colors"
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(userPlan?.name === "PRO" || userPlan?.name === "BUSINESS") && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpgrade(userPlan.name as "PRO" | "BUSINESS")}
+                          className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm flex items-center gap-1.5 transition-colors"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Renovar plano</span>
+                        </button>
+                      )}
+
+                      {subscription.hasCustomerPortal && (
+                        <button
+                          type="button"
+                          onClick={handleOpenPortal}
+                          disabled={openingPortal}
+                          className="px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold text-indigo-600 dark:text-indigo-400 shadow-sm flex items-center gap-2 disabled:opacity-60 transition-colors"
+                        >
+                          {openingPortal ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          )}
+                          <span>Gerenciar Faturas & Cartão</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Garantia de 7 Dias — Solicitação de Reembolso Manual */}
+              {refundInfo && (refundInfo.withinSevenDays || refundInfo.latestRequest) && (
+                <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h5 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <Shield className="w-4 h-4 text-emerald-500" />
+                        <span>Garantia de 7 Dias</span>
+                      </h5>
+                      <p className="text-xs text-slate-500 mt-1">
+                        {refundInfo.lastPaidAt &&
+                          `Pagamento em ${new Date(refundInfo.lastPaidAt).toLocaleDateString("pt-BR")} • Prazo da garantia até ${new Date(
+                            refundInfo.deadlineAt || refundInfo.lastPaidAt
+                          ).toLocaleDateString("pt-BR")}.`}
+                      </p>
+                    </div>
+                    {refundInfo.latestRequest && (
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase self-start ${
+                          refundInfo.latestRequest.status === "COMPLETED"
+                            ? "bg-emerald-500/20 text-emerald-500"
+                            : "bg-amber-500/20 text-amber-500"
+                        }`}
                       >
-                        {openingPortal ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        )}
-                        <span>Gerenciar Faturas & Cartão</span>
-                      </button>
+                        {refundInfo.latestRequest.status === "COMPLETED"
+                          ? "Reembolso Confirmado"
+                          : "Solicitação Registrada (Em Análise)"}
+                      </span>
                     )}
                   </div>
+
+                  {refundInfo.latestRequest ? (
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Sua solicitação para este pagamento foi registrada em{" "}
+                      {new Date(refundInfo.latestRequest.createdAt).toLocaleDateString("pt-BR")}. A conferência e devolução no Mercado Pago são executadas em até <strong>2 dias úteis</strong>; o retorno ao plano FREE ocorre após a confirmação do reembolso.
+                    </p>
+                  ) : refundInfo.eligible ? (
+                    <div className="space-y-3 pt-1">
+                      {!showRefundForm ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowRefundForm(true)}
+                          className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors"
+                        >
+                          Solicitar reembolso (Garantia de 7 dias)
+                        </button>
+                      ) : (
+                        <div className="space-y-2.5 p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Motivo do pedido (opcional)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={refundReason}
+                            onChange={(e) => setRefundReason(e.target.value)}
+                            placeholder="Conte rapidamente o que faltou ou por que está solicitando o reembolso..."
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                          />
+                          <p className="text-[11px] text-slate-500">
+                            Confirmaremos por e-mail e executaremos a devolução no Mercado Pago em até 2 dias úteis.
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={handleRequestRefund}
+                              disabled={requestingRefund}
+                              className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold flex items-center gap-2 disabled:opacity-60"
+                            >
+                              {requestingRefund && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                              <span>Confirmar Solicitação</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowRefundForm(false)}
+                              className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
                 </div>
               )}
 
@@ -1780,7 +2044,7 @@ function SettingsContent() {
                           <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300 pt-2">
                             <li className="flex items-center gap-2">
                               <Check className="w-4 h-4 text-emerald-500" />
-                              <span>Até <strong>{proPlanData?.maxQRCodes ?? 100} QR Codes</strong> dinâmicos e estáticos</span>
+                              <span>Até <strong>{proPlanData?.maxQRCodes ?? 15} novos QR Codes/mês</strong> (cota mensal)</span>
                             </li>
                             <li className="flex items-center gap-2">
                               <Check className="w-4 h-4 text-emerald-500" />
@@ -1788,7 +2052,7 @@ function SettingsContent() {
                             </li>
                             <li className="flex items-center gap-2">
                               <Check className="w-4 h-4 text-emerald-500" />
-                              <span>Métricas e Analytics completo por dispositivo/SO</span>
+                              <span>Analytics completo + módulo de Campanhas</span>
                             </li>
                             <li className="flex items-center gap-2">
                               <Check className="w-4 h-4 text-emerald-500" />
