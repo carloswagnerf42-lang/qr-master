@@ -95,17 +95,9 @@ export async function POST(
       );
     }
 
-    // 4. Obtém credenciais ICE/TURN ANTES de criar chamada para falhar fechado se TURN estiver indisponível em produção
-    const provisionalId = crypto.randomUUID();
-    const iceConfig = await getIceServersAsync(provisionalId);
-    if (iceConfig.unavailable) {
-      return NextResponse.json(
-        { error: "Serviço de mídia WebRTC/TURN indisponível em produção." },
-        { status: 503 }
-      );
-    }
-
-    // 5. Criação atômica com advisory lock + expiração de RINGING órfã + índice parcial único
+    // 4. Criação atômica com advisory lock + expiração de RINGING órfã + índice parcial único
+    // (executada ANTES de gerar credenciais TURN para não consumir cota em 409/rejeições)
+    const callId = crypto.randomUUID();
     const rawSessionToken = crypto.randomBytes(32).toString("hex");
     const sessionTokenHash = hashDoorbellSessionToken(rawSessionToken);
     const userAgent = req.headers.get("user-agent") || "Desconhecido";
@@ -149,7 +141,7 @@ export async function POST(
 
       return tx.doorbellCall.create({
         data: {
-          id: provisionalId,
+          id: callId,
           doorbellId: doorbell.id,
           sessionToken: sessionTokenHash,
           status: "RINGING",
@@ -158,6 +150,21 @@ export async function POST(
         },
       });
     });
+
+    // 5. Emissão de credenciais ICE/TURN apenas após criação bem-sucedida da chamada
+    const iceConfig = await getIceServersAsync(call.id);
+    if (iceConfig.unavailable) {
+      await prisma.doorbellCall
+        .updateMany({
+          where: { id: call.id, status: "RINGING" },
+          data: { status: "MISSED", endedAt: new Date(), endReason: "NETWORK_ERROR" },
+        })
+        .catch(() => {});
+      return NextResponse.json(
+        { error: "Serviço de mídia WebRTC/TURN indisponível em produção." },
+        { status: 503 }
+      );
+    }
 
     // 6. Emissão do sinal inicial no Redis (fail-closed em produção se Redis ausente/offline)
     try {

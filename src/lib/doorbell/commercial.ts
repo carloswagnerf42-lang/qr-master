@@ -47,22 +47,20 @@ export async function evaluateDoorbellPublicAvailability(
     };
   }
 
-  if (doorbell.qrCode) {
-    if (doorbell.qrCode.deletedAt) {
-      return {
-        allowed: false,
-        status: 404,
-        reason: "Campainha não encontrada.",
-      };
-    }
+  if (!doorbell.qrCode || doorbell.qrCode.deletedAt) {
+    return {
+      allowed: false,
+      status: 404,
+      reason: "Campainha não encontrada ou desativada.",
+    };
+  }
 
-    if (doorbell.qrCode.status !== "ACTIVE") {
-      return {
-        allowed: false,
-        status: 403,
-        reason: "Esta campainha está temporariamente pausada no momento.",
-      };
-    }
+  if (doorbell.qrCode.status !== "ACTIVE") {
+    return {
+      allowed: false,
+      status: 403,
+      reason: "Esta campainha está temporariamente pausada no momento.",
+    };
   }
 
   const owner = doorbell.user;

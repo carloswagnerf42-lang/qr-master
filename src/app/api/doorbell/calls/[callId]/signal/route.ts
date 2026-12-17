@@ -10,7 +10,7 @@ import {
   SignalQuotaExceededError,
 } from "@/lib/doorbell/signaling";
 import { SignalType } from "@/lib/doorbell/types";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp, hashIpForRateLimit } from "@/lib/rate-limit";
 import {
   extractVisitorSessionToken,
   verifyDoorbellSessionToken,
@@ -37,8 +37,9 @@ export async function POST(
     const { callId } = await params;
     const clientIp = getClientIp(req);
 
-    // 1. Rate-limit dedicado por IP + callId para impedir flood de sinalização
-    const rateCheck = await checkRateLimit(`${clientIp}:${callId}`, "doorbell-signal");
+    // 1. Rate-limit dedicado por IP pseudonimizado (HMAC) + callId para impedir flood sem expor IP bruto
+    const ipHash = hashIpForRateLimit(clientIp);
+    const rateCheck = await checkRateLimit(`${ipHash}:${callId}`, "doorbell-signal");
     if (rateCheck.unavailable) {
       return NextResponse.json(
         { error: "Sinalização indisponível em produção (Redis offline)." },

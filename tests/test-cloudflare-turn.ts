@@ -582,13 +582,26 @@ async function runCloudflareTurnTests() {
       const resInactive = await postCallRoute(reqInactive, { params: Promise.resolve({ slug: "campainha-inativa" }) });
       assert(resInactive.status === 403, "14.6: Campainha desativada pelo morador retorna HTTP 403");
 
-      // 14.3: Anti-trote: chamada simultânea em RINGING
-      (prisma.doorbellCall as any).findFirst = async () => ({ id: "call_existing_ringing", status: "RINGING" });
-      const reqConflict = new NextRequest("http://localhost:3000/api/doorbell/public/campainha-ativa/call", {
-        method: "POST",
-      });
-      const resConflict = await postCallRoute(reqConflict, { params: Promise.resolve({ slug: "campainha-ativa" }) });
-      assert(resConflict.status === 409, "14.7: Chamada simultânea já em andamento retorna HTTP 409 Conflict");
+      // 14.3: Anti-trote: chamada simultânea em RINGING não deve chamar TURN nem emitir credenciais
+      const origGlobalFetch = globalThis.fetch;
+      let turnCallsOnConflict = 0;
+      (globalThis as any).fetch = async (input: any, init?: any) => {
+        if (String(input).includes("rtc.live.cloudflare.com")) {
+          turnCallsOnConflict++;
+        }
+        return origGlobalFetch(input, init);
+      };
+      try {
+        (prisma.doorbellCall as any).findFirst = async () => ({ id: "call_existing_ringing", status: "RINGING" });
+        const reqConflict = new NextRequest("http://localhost:3000/api/doorbell/public/campainha-ativa/call", {
+          method: "POST",
+        });
+        const resConflict = await postCallRoute(reqConflict, { params: Promise.resolve({ slug: "campainha-ativa" }) });
+        assert(resConflict.status === 409, "14.7: Chamada simultânea já em andamento retorna HTTP 409 Conflict");
+        assert(turnCallsOnConflict === 0, "14.8: Rejeição anti-trote (409) NÃO deve emitir credenciais TURN na Cloudflare");
+      } finally {
+        globalThis.fetch = origGlobalFetch;
+      }
     }
 
     // --------------------------------------------------------------------------

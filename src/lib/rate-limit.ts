@@ -702,20 +702,21 @@ export async function checkRateLimit(
     canonicalAction === "ice-config";
   const isProd = process.env.NODE_ENV === "production";
 
+  if (isProd && isDoorbellStrictAction && !getHashSecret()) {
+    return {
+      allowed: false,
+      remaining: 0,
+      retryAfter: 30,
+      resetAt: Date.now() + 30000,
+      unavailable: true,
+    };
+  }
+
   // DECISÃO EXPLÍCITA DE PRODUÇÃO / PRIVACIDADE:
   // Se o identificador for IP, verificar disponibilidade de segredo HMAC
   if (isIp) {
     const hashSecret = getHashSecret();
     if (!hashSecret) {
-      if (isProd && isDoorbellStrictAction) {
-        return {
-          allowed: false,
-          remaining: 0,
-          retryAfter: 30,
-          resetAt: Date.now() + 30000,
-          unavailable: true,
-        };
-      }
       // Produção com RATE_LIMIT_HASH_SECRET ausente:
       // - NÃO utiliza DEV_SALT_FALLBACK
       // - NÃO envia IP bruto ao Redis

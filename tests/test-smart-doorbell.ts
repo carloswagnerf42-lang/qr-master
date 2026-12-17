@@ -24,11 +24,13 @@ import { validatePushSubscriptionInput } from "../src/lib/doorbell/push-validati
 import { evaluateDoorbellPublicAvailability } from "../src/lib/doorbell/commercial";
 import { hashDoorbellSessionToken } from "../src/lib/doorbell/session-token";
 import { checkQrCreationAllowance } from "../src/lib/permissions";
-import { checkRateLimit, resetRateLimit } from "../src/lib/rate-limit";
+import { checkRateLimit, checkRateLimitLocal, hashIpForRateLimit, resetRateLimit } from "../src/lib/rate-limit";
 import { createAuthenticatedSessionToken, setSessionStoreForTesting, SessionStoreAdapter } from "../src/lib/auth";
 import { POST as endCallPost } from "../src/app/api/doorbell/calls/[callId]/end/route";
 import { POST as devicesPost } from "../src/app/api/doorbell/devices/route";
 import { POST as signalPost } from "../src/app/api/doorbell/calls/[callId]/signal/route";
+import { GET as publicDoorbellGet } from "../src/app/api/doorbell/public/[slug]/route";
+import { POST as publicCallPost } from "../src/app/api/doorbell/public/[slug]/call/route";
 import { resolveCallEndTransition } from "../src/lib/doorbell/call-lifecycle";
 import { prisma } from "../src/lib/db";
 
@@ -721,6 +723,72 @@ async function runSmartDoorbellTests() {
   );
   assert(expiredPrimarySlotAvail.allowed === true, "Campainha escolhida como vaga freeDynamicQrId continua ativa após downgrade/expiração");
 
+  // Exclusão permanente do QR vinculado (qrCode: null) libera vaga FREE e bloqueia campainha pelo slug
+  const orphanedQrAvail = await evaluateDoorbellPublicAvailability({
+    id: "db_deleted_qr",
+    isActive: true,
+    qrCode: null,
+    user: {
+      id: "u_free_orphan",
+      role: "USER",
+      freeDynamicQrId: null,
+      plan: { name: "FREE" },
+      subscription: null,
+    },
+  });
+  assert(
+    !orphanedQrAvail.allowed && orphanedQrAvail.status === 404,
+    "Exclusão permanente do QR vinculado (qrCode: null) bloqueia campainha com 404 (sem bypass de vaga FREE)"
+  );
+
+  const origDoorbellFindPub = (prisma.doorbell as any).findUnique;
+  try {
+    (prisma.doorbell as any).findUnique = async () => ({
+      id: "db_deleted_qr",
+      slug: "campainha-qr-excluido",
+      name: "Campainha Órfã",
+      entrance: "Principal",
+      welcomeMessage: "Olá",
+      isActive: true,
+      quietHoursStart: null,
+      quietHoursEnd: null,
+      qrCode: null,
+      user: { id: "u_free_orphan", role: "USER", freeDynamicQrId: null, plan: { name: "FREE" }, subscription: null },
+      residents: [],
+    });
+
+    const pubGetRes = await publicDoorbellGet(
+      new NextRequest("http://localhost:3000/api/doorbell/public/campainha-qr-excluido"),
+      { params: Promise.resolve({ slug: "campainha-qr-excluido" }) }
+    );
+    assert(pubGetRes.status === 404, "GET /api/doorbell/public/[slug] retorna 404 quando QR vinculado foi excluído (qrCode: null)");
+
+    await resetRateLimit("127.0.0.1", "doorbell-call");
+    const pubCallRes = await publicCallPost(
+      new NextRequest("http://localhost:3000/api/doorbell/public/campainha-qr-excluido/call", { method: "POST" }),
+      { params: Promise.resolve({ slug: "campainha-qr-excluido" }) }
+    );
+    assert(pubCallRes.status === 404, "POST /api/doorbell/public/[slug]/call retorna 404 quando QR vinculado foi excluído");
+  } finally {
+    (prisma.doorbell as any).findUnique = origDoorbellFindPub;
+  }
+
+  // Após exclusão permanente do QR antigo, usuário FREE recupera a 1ª vaga dinâmica para criar nova campainha
+  const freeRecreatedAfterDelete = checkQrCreationAllowance(
+    {
+      id: "u_free_orphan",
+      role: "USER",
+      plan: { name: "FREE", maxQRCodes: 5, maxDynamicQRs: 1, dynamicQRs: true, analytics: true, exportSvg: false, exportPdf: false, customLogo: false, campaigns: false },
+      qrCodeCount: 0,
+      activeStaticCount: 0,
+      activeDynamicCount: 0,
+      maxStaticQRs: 5,
+      maxDynamicQRs: 1,
+    },
+    true
+  );
+  assert(freeRecreatedAfterDelete.allowed === true, "Usuário FREE após exclusão permanente do QR antigo pode criar nova campainha sem manter a antiga acessível");
+
   // --------------------------------------------------------------------------
   // 14. Limites de Sinalização, Expiração e Fail-Closed Produção
   // --------------------------------------------------------------------------
@@ -746,10 +814,18 @@ async function runSmartDoorbellTests() {
   assert(capBlocked, `Sinalização deve bloquear acima do teto de ${MAX_SIGNALS_PER_CALL} mensagens (429)`);
   await clearSignals("sig-cap-call");
 
-  // Teste real /signal rejeitando chamada expirada (> 120s em RINGING)
+  // Teste real /signal rejeitando chamada expirada (> 120s em RINGING) e confirmando hash de IP na chave de rate-limit
   const origSignalFindUnique = (prisma.doorbellCall as any).findUnique;
+  const origSigUpstashUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const origSigUpstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
   try {
-    await resetRateLimit("127.0.0.1:call_expired_99", "doorbell-signal");
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    const testVisitorIp = "203.0.113.77";
+    const expectedIpHash = hashIpForRateLimit(testVisitorIp);
+    await resetRateLimit(`${expectedIpHash}:call_expired_99`, "doorbell-signal");
+    await resetRateLimit(`${testVisitorIp}:call_expired_99`, "doorbell-signal");
+
     (prisma.doorbellCall as any).findUnique = async () => ({
       id: "call_expired_99",
       sessionToken: hashDoorbellSessionToken("tok_exp"),
@@ -759,13 +835,27 @@ async function runSmartDoorbellTests() {
     });
     const expSigReq = new NextRequest("http://localhost:3000/api/doorbell/calls/call_expired_99/signal", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-session-token": "tok_exp" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-session-token": "tok_exp",
+        "x-forwarded-for": testVisitorIp,
+      },
       body: JSON.stringify({ type: "offer", payload: { sdp: "v=0" } }),
     });
     const expSigRes = await signalPost(expSigReq, { params: Promise.resolve({ callId: "call_expired_99" }) });
     assert(expSigRes.status === 410, "POST /signal em chamada RINGING expirada (>120s) deve retornar HTTP 410 Gone");
+
+    // Verifica que o contador incrementou na chave com hash (remaining = 118 após 2ª checagem) e NÃO na chave com IP puro
+    const hashedEntryCheck = await checkRateLimitLocal(`${expectedIpHash}:call_expired_99`, "doorbell-signal");
+    const rawEntryCheck = await checkRateLimitLocal(`${testVisitorIp}:call_expired_99`, "doorbell-signal");
+    assert(
+      hashedEntryCheck.remaining === 118 && rawEntryCheck.remaining === 119,
+      "Rate-limit de sinalização deve usar IP hasheado antes de compor a chave (nunca IP em texto plano)"
+    );
   } finally {
     (prisma.doorbellCall as any).findUnique = origSignalFindUnique;
+    process.env.UPSTASH_REDIS_REST_URL = origSigUpstashUrl;
+    process.env.UPSTASH_REDIS_REST_TOKEN = origSigUpstashToken;
   }
 
   // Fail-closed em produção sem Upstash / TURN
