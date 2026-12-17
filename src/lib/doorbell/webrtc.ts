@@ -100,6 +100,7 @@ export function getIceServers(callId?: string): WebRtcIceConfig {
  */
 export async function getIceServersAsync(callId?: string): Promise<WebRtcIceConfig> {
   const provider = (process.env.DOORBELL_TURN_PROVIDER || "").toLowerCase().trim();
+  const isProd = process.env.NODE_ENV === "production";
 
   if (provider === "cloudflare") {
     const res = await requestCloudflareTurnCredentials({ callId });
@@ -108,23 +109,37 @@ export async function getIceServersAsync(callId?: string): Promise<WebRtcIceConf
         ...res.config,
         provider: "cloudflare",
         degraded: false,
+        unavailable: false,
       };
     }
-    // Fallback gracioso para STUN/Coturn em caso de falha de rede ou indisponibilidade
+    // Fallback para Coturn se configurado; em produção sem Coturn, sinaliza TURN indisponível
     console.warn(
-      `[TURN Provider] Falha ao obter credenciais Cloudflare (${res.errorCode || "ERRO"}), utilizando fallback:`,
+      `[TURN Provider] Falha ao obter credenciais Cloudflare (${res.errorCode || "ERRO"}), avaliando fallback:`,
       res.message
     );
     const fallback = getIceServers(callId);
+    const hasCoturnFallback = fallback.provider === "coturn";
     return {
       ...fallback,
       provider: fallback.provider || "stun",
       degraded: true,
+      unavailable: isProd && !hasCoturnFallback,
     };
   }
 
   // Provedor Coturn ou STUN (síncrono existente)
-  return getIceServers(callId);
+  const syncConfig = getIceServers(callId);
+  if (isProd && syncConfig.provider !== "coturn") {
+    return {
+      ...syncConfig,
+      degraded: true,
+      unavailable: true,
+    };
+  }
+  return {
+    ...syncConfig,
+    unavailable: false,
+  };
 }
 
 /**

@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { getSignalsAfter } from "@/lib/doorbell/signaling";
+import {
+  DoorbellInfraUnavailableError,
+  getSignalsAfter,
+  isCallSignalingActive,
+} from "@/lib/doorbell/signaling";
+import {
+  extractVisitorSessionToken,
+  verifyDoorbellSessionToken,
+} from "@/lib/doorbell/session-token";
 
 export const dynamic = "force-dynamic";
 
@@ -32,12 +40,18 @@ export async function GET(
       return NextResponse.json({ error: "Chamada não encontrada." }, { status: 404 });
     }
 
-    const token =
-      req.headers.get("x-session-token") || searchParams.get("token");
+    const lifecycle = isCallSignalingActive(call);
+    if (!lifecycle.active) {
+      return NextResponse.json(
+        { error: lifecycle.reason || "Chamada encerrada.", callStatus: call.status },
+        { status: 410 }
+      );
+    }
 
+    const token = extractVisitorSessionToken(req, callId);
     let isAuthorized = false;
 
-    if (token && token === call.sessionToken) {
+    if (token && verifyDoorbellSessionToken(token, call.sessionToken)) {
       isAuthorized = true;
     } else {
       const session = await getSession(req);
@@ -64,6 +78,9 @@ export async function GET(
       callStatus: call.status,
     });
   } catch (error) {
+    if (error instanceof DoorbellInfraUnavailableError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
     console.error("Erro ao buscar sinais da chamada:", error);
     return NextResponse.json({ error: "Erro interno ao buscar sinais." }, { status: 500 });
   }

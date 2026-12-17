@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
+import { validatePushSubscriptionInput } from "@/lib/doorbell/push-validation";
+import { getVapidDiagnostics } from "@/lib/doorbell/vapid";
 
 export const dynamic = "force-dynamic";
 
@@ -18,12 +20,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Não autenticado." }, { status: 401 });
     }
 
+    if (process.env.NODE_ENV === "production" && !getVapidDiagnostics().configured) {
+      return NextResponse.json(
+        { error: "Serviço Web Push indisponível: chaves VAPID ausentes em produção." },
+        { status: 503 }
+      );
+    }
+
     const body = await req.json();
     const { endpoint, p256dh, auth, deviceType } = body;
 
-    if (!endpoint || !p256dh || !auth) {
+    const validation = validatePushSubscriptionInput({ endpoint, p256dh, auth });
+    if (!validation.valid) {
       return NextResponse.json(
-        { error: "Dados de subscrição Web Push incompletos." },
+        { error: validation.error || "Subscrição Web Push inválida." },
         { status: 400 }
       );
     }

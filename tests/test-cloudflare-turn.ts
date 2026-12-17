@@ -54,6 +54,7 @@ import {
 } from "../src/lib/doorbell/telemetry";
 import { POST as postCallRoute } from "../src/app/api/doorbell/public/[slug]/call/route";
 import { GET as getIceConfigRoute } from "../src/app/api/doorbell/calls/[callId]/ice-config/route";
+import { hashDoorbellSessionToken } from "../src/lib/doorbell/session-token";
 
 const GREEN = "\x1b[32m";
 const RED = "\x1b[31m";
@@ -111,6 +112,8 @@ async function runCloudflareTurnTests() {
   const origDoorbellFindUnique = prisma.doorbell.findUnique;
   const origDoorbellCallFindFirst = prisma.doorbellCall.findFirst;
   const origDoorbellCallCreate = prisma.doorbellCall.create;
+  const origDoorbellCallUpdateMany = prisma.doorbellCall.updateMany;
+  const origTransaction = prisma.$transaction;
 
   // Injeção de session store isolado em memória para testes de autenticação
   const inMemorySessions = new Map<string, any>();
@@ -332,11 +335,12 @@ async function runCloudflareTurnTests() {
     // TESTES DE AUTORIZAÇÃO REAL NOS ROUTE HANDLERS (Fase 6B.2 — PRIORIDADE ALTA)
     // ==========================================================================
 
-    // Mocks de dados para o Prisma
+    // Mocks de dados para o Prisma (armazenando SHA-256 do sessionToken como em produção)
     const callActive = {
       id: "call_real_100",
-      sessionToken: "session_token_visitante_legitimo_32bytes",
+      sessionToken: hashDoorbellSessionToken("session_token_visitante_legitimo_32bytes"),
       status: "RINGING",
+      startedAt: new Date(),
       doorbellId: "doorbell_100",
       doorbell: {
         id: "doorbell_100",
@@ -349,8 +353,9 @@ async function runCloudflareTurnTests() {
 
     const callEnded = {
       id: "call_real_ended_200",
-      sessionToken: "session_token_ended",
+      sessionToken: hashDoorbellSessionToken("session_token_ended"),
       status: "ENDED",
+      startedAt: new Date(Date.now() - 30000),
       doorbellId: "doorbell_100",
       doorbell: {
         id: "doorbell_100",
@@ -509,6 +514,18 @@ async function runCloudflareTurnTests() {
             isActive: true,
             quietHoursStart: null,
             quietHoursEnd: null,
+            qrCode: { id: "qr_db_active", status: "ACTIVE", deletedAt: null },
+            user: {
+              id: "usr_owner_1",
+              role: "USER",
+              freeDynamicQrId: "qr_db_active",
+              plan: { name: "PRO" },
+              subscription: {
+                status: "ACTIVE",
+                currentPeriodEnd: new Date(Date.now() + 86400000),
+                plan: { name: "PRO" },
+              },
+            },
             residents: [],
           };
         }
@@ -518,16 +535,22 @@ async function runCloudflareTurnTests() {
             slug: "campainha-inativa",
             name: "Campainha Inativa",
             isActive: false,
+            qrCode: { id: "qr_db_inactive", status: "ACTIVE", deletedAt: null },
+            user: { id: "usr_owner_1", role: "ADMIN", freeDynamicQrId: null },
             residents: [],
           };
         }
         return null;
       };
 
+      let persistedSessionTokenHash = "";
+      (prisma as any).$transaction = async (fn: any) => fn(prisma);
+      (prisma.doorbellCall as any).updateMany = async () => ({ count: 0 });
       (prisma.doorbellCall as any).findFirst = async () => null; // Sem chamada simultânea
       (prisma.doorbellCall as any).create = async ({ data }: any) => {
+        persistedSessionTokenHash = data.sessionToken;
         return {
-          id: "new_call_generated_123",
+          id: data.id || "new_call_generated_123",
           doorbellId: data.doorbellId,
           sessionToken: data.sessionToken,
           status: "RINGING",
@@ -544,6 +567,11 @@ async function runCloudflareTurnTests() {
       const callData = await resCall.json();
       assert(Boolean(callData.callId), "14.2: Retorno contém callId único");
       assert(Boolean(callData.sessionToken), "14.3: Retorno contém sessionToken seguro");
+      assert(
+        persistedSessionTokenHash === hashDoorbellSessionToken(callData.sessionToken) &&
+          persistedSessionTokenHash !== callData.sessionToken,
+        "14.3b: Banco armazena hash SHA-256 do sessionToken e não o token em texto plano"
+      );
       assert(Boolean(callData.iceServers), "14.4: Retorno contém iceServers para o visitante");
       assert(Boolean(resCall.headers.get("x-turn-provider")), "14.5: Cabeçalho x-turn-provider emitido");
 
@@ -733,6 +761,8 @@ async function runCloudflareTurnTests() {
     (prisma.doorbell as any).findUnique = origDoorbellFindUnique;
     (prisma.doorbellCall as any).findFirst = origDoorbellCallFindFirst;
     (prisma.doorbellCall as any).create = origDoorbellCallCreate;
+    (prisma.doorbellCall as any).updateMany = origDoorbellCallUpdateMany;
+    (prisma as any).$transaction = origTransaction;
   }
 
   // --------------------------------------------------------------------------

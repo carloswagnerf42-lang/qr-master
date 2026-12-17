@@ -4,6 +4,10 @@ import { getSession } from "@/lib/auth";
 import { publishSignal } from "@/lib/doorbell/signaling";
 import { DoorbellCallEndReason } from "@/lib/doorbell/types";
 import { resolveCallEndTransition } from "@/lib/doorbell/call-lifecycle";
+import {
+  extractVisitorSessionToken,
+  verifyDoorbellSessionToken,
+} from "@/lib/doorbell/session-token";
 
 export const dynamic = "force-dynamic";
 
@@ -31,14 +35,15 @@ export async function POST(
       return NextResponse.json({ error: "Chamada não encontrada." }, { status: 404 });
     }
 
-    // Autorização
-    const token =
-      req.headers.get("x-session-token") || body.sessionToken;
+    // Autorização (token hash sem query string, ou sessão autenticada do morador)
+    const token = extractVisitorSessionToken(req, callId, {
+      bodyToken: body.sessionToken,
+    });
 
     let isAuthorized = false;
     let sender: "visitor" | "resident" = "visitor";
 
-    if (token && token === call.sessionToken) {
+    if (token && verifyDoorbellSessionToken(token, call.sessionToken)) {
       isAuthorized = true;
       sender = "visitor";
     } else {
@@ -71,8 +76,12 @@ export async function POST(
       ? Math.max(0, Math.round((now.getTime() - new Date(call.answeredAt).getTime()) / 1000))
       : 0;
 
-    await prisma.doorbellCall.update({
-      where: { id: callId },
+    // Atualização atômica condicionada aos estados ativos (impede sobrescrever chamada já finalizada)
+    const updated = await prisma.doorbellCall.updateMany({
+      where: {
+        id: callId,
+        status: { in: ["RINGING", "ANSWERED"] },
+      },
       data: {
         status: finalStatus,
         endedAt: now,
@@ -81,13 +90,27 @@ export async function POST(
       },
     });
 
-    // Emite sinal de encerramento para a outra ponta
+    if (updated.count === 0) {
+      return NextResponse.json(
+        {
+          error: "CALL_ALREADY_ENDED",
+          message: "Chamada já estava finalizada.",
+          callId,
+          status: call.status,
+          endReason: call.endReason,
+          durationSeconds: call.durationSeconds,
+        },
+        { status: 409 }
+      );
+    }
+
+    // Emite sinal de encerramento para a outra ponta (não impede conclusão se sinalização offline)
     await publishSignal(callId, "call:ended", sender, {
       callId,
       reason: finalReason,
       durationSeconds,
       status: finalStatus,
-    });
+    }).catch(() => {});
 
     return NextResponse.json({
       success: true,

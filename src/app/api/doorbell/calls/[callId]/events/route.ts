@@ -1,9 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { getSignalsAfter } from "@/lib/doorbell/signaling";
+import {
+  DoorbellInfraUnavailableError,
+  getSignalsAfter,
+  isCallSignalingActive,
+  isSignalingStoreConfigured,
+} from "@/lib/doorbell/signaling";
+import {
+  extractVisitorSessionToken,
+  verifyDoorbellSessionToken,
+} from "@/lib/doorbell/session-token";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const SSE_MAX_LIFETIME_MS = 55_000;
+const SSE_MIN_POLL_MS = 500;
+const SSE_MAX_POLL_MS = 2000;
 
 export async function GET(
   req: NextRequest,
@@ -12,6 +26,13 @@ export async function GET(
   try {
     const { callId } = await params;
     const { searchParams } = new URL(req.url);
+
+    if (process.env.NODE_ENV === "production" && !isSignalingStoreConfigured()) {
+      return NextResponse.json(
+        { error: "Sinalização SSE indisponível: Upstash Redis ausente em produção." },
+        { status: 503 }
+      );
+    }
 
     const call = await prisma.doorbellCall.findUnique({
       where: { id: callId },
@@ -28,13 +49,19 @@ export async function GET(
       return NextResponse.json({ error: "Chamada não encontrada." }, { status: 404 });
     }
 
-    // Validação de autorização (Visitante ou Morador)
-    const token =
-      req.headers.get("x-session-token") || searchParams.get("token");
+    const lifecycle = isCallSignalingActive(call);
+    if (!lifecycle.active) {
+      return NextResponse.json(
+        { error: lifecycle.reason || "Chamada já encerrada." },
+        { status: 410 }
+      );
+    }
 
+    // Validação de autorização (cookie HttpOnly/header sem expor token na URL)
+    const token = extractVisitorSessionToken(req, callId);
     let isAuthorized = false;
 
-    if (token && token === call.sessionToken) {
+    if (token && verifyDoorbellSessionToken(token, call.sessionToken)) {
       isAuthorized = true;
     } else {
       const session = await getSession(req);
@@ -53,7 +80,6 @@ export async function GET(
       return NextResponse.json({ error: "Não autorizado." }, { status: 403 });
     }
 
-    // Suporte a reconexão via cabeçalho Last-Event-ID ou query param ?lastId=
     const lastEventHeader = req.headers.get("last-event-id");
     const lastIdQuery = searchParams.get("lastId");
     let currentLastId = parseInt(lastEventHeader || lastIdQuery || "0", 10);
@@ -68,20 +94,32 @@ export async function GET(
 
     const stream = new ReadableStream({
       async start(controller) {
-        // Envia mensagem de boas-vindas / handshake
         controller.enqueue(
           encoder.encode(`event: ready\ndata: ${JSON.stringify({ status: "connected", callId })}\n\n`)
         );
 
         let active = true;
-        let emptyIterations = 0;
+        let idlePollDelayMs = SSE_MIN_POLL_MS;
+        let idleElapsedMs = 0;
+        let pollTimer: NodeJS.Timeout | null = null;
 
-        const interval = setInterval(async () => {
+        const closeStream = () => {
+          active = false;
+          if (pollTimer) {
+            clearTimeout(pollTimer);
+            pollTimer = null;
+          }
+          try {
+            controller.close();
+          } catch {}
+        };
+
+        const lifetimeTimer = setTimeout(closeStream, SSE_MAX_LIFETIME_MS);
+
+        const pollOnce = async () => {
           if (isAborted || !active) {
-            clearInterval(interval);
-            try {
-              controller.close();
-            } catch {}
+            clearTimeout(lifetimeTimer);
+            closeStream();
             return;
           }
 
@@ -89,34 +127,53 @@ export async function GET(
             const newSignals = await getSignalsAfter(callId, currentLastId);
 
             if (newSignals.length > 0) {
-              emptyIterations = 0;
+              idlePollDelayMs = SSE_MIN_POLL_MS;
+              idleElapsedMs = 0;
+              let callTerminated = false;
+
               for (const sig of newSignals) {
                 if (sig.id > currentLastId) {
                   currentLastId = sig.id;
                 }
                 const sseData = `id: ${sig.id}\nevent: signal\ndata: ${JSON.stringify(sig)}\n\n`;
                 controller.enqueue(encoder.encode(sseData));
+
+                if (sig.type === "call:ended" || sig.type === "call:declined") {
+                  callTerminated = true;
+                }
+              }
+
+              if (callTerminated) {
+                clearTimeout(lifetimeTimer);
+                closeStream();
+                return;
               }
             } else {
-              emptyIterations++;
-              // Keep-alive a cada 15 segundos (30 iterações de 500ms)
-              if (emptyIterations % 30 === 0) {
+              idleElapsedMs += idlePollDelayMs;
+              if (idleElapsedMs >= 15_000) {
+                idleElapsedMs = 0;
                 controller.enqueue(encoder.encode(`: keep-alive\n\n`));
               }
+              idlePollDelayMs = Math.min(SSE_MAX_POLL_MS, idlePollDelayMs + 500);
             }
           } catch (err) {
+            if (err instanceof DoorbellInfraUnavailableError) {
+              controller.enqueue(
+                encoder.encode(`event: error\ndata: ${JSON.stringify({ error: err.message })}\n\n`)
+              );
+              clearTimeout(lifetimeTimer);
+              closeStream();
+              return;
+            }
             console.error("Erro no loop de streaming SSE da campainha:", err);
           }
-        }, 500);
 
-        // Encerra stream após 5 minutos para conformidade com arquiteturas serverless
-        setTimeout(() => {
-          active = false;
-          clearInterval(interval);
-          try {
-            controller.close();
-          } catch {}
-        }, 300000);
+          if (!isAborted && active) {
+            pollTimer = setTimeout(pollOnce, idlePollDelayMs);
+          }
+        };
+
+        pollTimer = setTimeout(pollOnce, SSE_MIN_POLL_MS);
       },
     });
 
@@ -124,11 +181,14 @@ export async function GET(
       headers: {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache, no-transform",
-        "Connection": "keep-alive",
+        Connection: "keep-alive",
         "X-Accel-Buffering": "no",
       },
     });
   } catch (error) {
+    if (error instanceof DoorbellInfraUnavailableError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
     console.error("Erro ao inicializar SSE da campainha:", error);
     return NextResponse.json({ error: "Erro interno no SSE." }, { status: 500 });
   }

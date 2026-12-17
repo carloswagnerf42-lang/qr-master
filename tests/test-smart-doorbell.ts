@@ -15,12 +15,20 @@
 import crypto from "node:crypto";
 import { NextRequest } from "next/server";
 import { isInQuietHours } from "../src/lib/doorbell/quiet-hours";
-import { getIceServers, getTurnDiagnostics } from "../src/lib/doorbell/webrtc";
+import { getIceServers, getIceServersAsync, getTurnDiagnostics } from "../src/lib/doorbell/webrtc";
 import { GateController } from "../src/lib/doorbell/gate";
-import { publishSignal, getSignalsAfter, clearSignals } from "../src/lib/doorbell/signaling";
+import { publishSignal, getSignalsAfter, clearSignals, MAX_SIGNAL_PAYLOAD_BYTES, MAX_SIGNALS_PER_CALL, SignalPayloadTooLargeError, SignalQuotaExceededError, DoorbellInfraUnavailableError } from "../src/lib/doorbell/signaling";
 import { generateVapidKeys, validateVapidPair, getVapidDiagnostics } from "../src/lib/doorbell/vapid";
 import { buildVapidAuthorizationHeader, encryptWebPushPayload } from "../src/lib/doorbell/push";
+import { validatePushSubscriptionInput } from "../src/lib/doorbell/push-validation";
+import { evaluateDoorbellPublicAvailability } from "../src/lib/doorbell/commercial";
+import { hashDoorbellSessionToken } from "../src/lib/doorbell/session-token";
+import { checkQrCreationAllowance } from "../src/lib/permissions";
+import { checkRateLimit, resetRateLimit } from "../src/lib/rate-limit";
+import { createAuthenticatedSessionToken, setSessionStoreForTesting, SessionStoreAdapter } from "../src/lib/auth";
 import { POST as endCallPost } from "../src/app/api/doorbell/calls/[callId]/end/route";
+import { POST as devicesPost } from "../src/app/api/doorbell/devices/route";
+import { POST as signalPost } from "../src/app/api/doorbell/calls/[callId]/signal/route";
 import { resolveCallEndTransition } from "../src/lib/doorbell/call-lifecycle";
 import { prisma } from "../src/lib/db";
 
@@ -394,24 +402,27 @@ async function runSmartDoorbellTests() {
     "Visitante desligando após atendimento deve manter VISITOR_HANGUP"
   );
 
-  // Teste real do Route Handler POST /api/doorbell/calls/[callId]/end
+  // Teste real do Route Handler POST /api/doorbell/calls/[callId]/end (atômico + token hash)
   const origFindUnique = (prisma.doorbellCall as any).findUnique;
-  const origUpdate = (prisma.doorbellCall as any).update;
+  const origUpdateMany = (prisma.doorbellCall as any).updateMany;
   let capturedEndUpdate: any = null;
+  let mockUpdateCount = 1;
   try {
     (prisma.doorbellCall as any).findUnique = async () => ({
       id: "call-answered-01",
-      sessionToken: "visitor-secret-token",
+      sessionToken: hashDoorbellSessionToken("visitor-secret-token"),
       status: "ANSWERED",
       answeredAt: new Date(Date.now() - 12000),
+      endReason: null,
+      durationSeconds: 0,
       doorbell: {
         userId: "owner-1",
         residents: [],
       },
     });
-    (prisma.doorbellCall as any).update = async (args: any) => {
-      capturedEndUpdate = args.data;
-      return { id: "call-answered-01", ...args.data };
+    (prisma.doorbellCall as any).updateMany = async (args: any) => {
+      capturedEndUpdate = args;
+      return { count: mockUpdateCount };
     };
 
     const req = new NextRequest("http://localhost:3000/api/doorbell/calls/call-answered-01/end", {
@@ -426,11 +437,27 @@ async function runSmartDoorbellTests() {
     const body = await res.json();
     assert(res.status === 200, "Route handler /end deve retornar HTTP 200");
     assert(body.endReason === "RESIDENT_HANGUP", "Resposta JSON /end deve normalizar DECLINED pós-atendimento para RESIDENT_HANGUP");
-    assert(capturedEndUpdate?.endReason === "RESIDENT_HANGUP", "Banco deve receber endReason RESIDENT_HANGUP (nunca DECLINED)");
-    assert(capturedEndUpdate?.status === "ENDED", "Banco deve receber status ENDED");
+    assert(capturedEndUpdate?.data?.endReason === "RESIDENT_HANGUP", "Banco deve receber endReason RESIDENT_HANGUP (nunca DECLINED)");
+    assert(capturedEndUpdate?.data?.status === "ENDED", "Banco deve receber status ENDED");
+    assert(Array.isArray(capturedEndUpdate?.where?.status?.in), "Atualização /end deve ser atômica condicionada aos status ativos");
+
+    // 2ª chamada ao /end quando status já não está em RINGING/ANSWERED deve retornar 409
+    mockUpdateCount = 0;
+    const resDup = await endCallPost(
+      new NextRequest("http://localhost:3000/api/doorbell/calls/call-answered-01/end", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-session-token": "visitor-secret-token",
+        },
+        body: JSON.stringify({ reason: "DECLINED" }),
+      }),
+      { params: Promise.resolve({ callId: "call-answered-01" }) }
+    );
+    assert(resDup.status === 409, "Segunda chamada /end em chamada já encerrada deve retornar HTTP 409 Conflict");
   } finally {
     (prisma.doorbellCall as any).findUnique = origFindUnique;
-    (prisma.doorbellCall as any).update = origUpdate;
+    (prisma.doorbellCall as any).updateMany = origUpdateMany;
   }
 
   // --------------------------------------------------------------------------
@@ -506,6 +533,273 @@ async function runSmartDoorbellTests() {
     const sigValid = verifier.verify({ key: pubJwk, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"));
     assert(decodedPay.aud === "https://web.push.apple.com", "JWT VAPID deve usar origem da Apple/FCM como aud");
     assert(sigValid === true, "Assinatura ECDSA P-256 do JWT VAPID deve validar criptograficamente");
+  }
+
+  // --------------------------------------------------------------------------
+  // 12. Proteção SSRF Web Push & Validação de p256dh/auth
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 12. Testando Proteção SSRF Web Push e Validação Criptográfica p256dh/auth:");
+  const badEndpoints = [
+    "http://fcm.googleapis.com/fcm/send/abc",
+    "https://localhost/push",
+    "https://127.0.0.1/push",
+    "https://169.254.169.254/latest/meta-data",
+    "https://10.0.0.1/push",
+    "https://192.168.1.10/push",
+    "https://evil.example.com/push/abc",
+    "https://user:pass@fcm.googleapis.com/fcm/send/abc",
+    "https://fcm.googleapis.com:8443/fcm/send/abc",
+  ];
+  for (const ep of badEndpoints) {
+    assert(
+      !validatePushSubscriptionInput({ endpoint: ep, p256dh, auth: authB64 }).valid,
+      `Endpoint SSRF/inválido deve ser rejeitado: ${ep}`
+    );
+  }
+
+  const goodEndpoints = [
+    "https://web.push.apple.com/QHS_test",
+    "https://fcm.googleapis.com/fcm/send/abc123",
+    "https://updates.push.services.mozilla.com/wpush/v2/xyz",
+    "https://wns2-bl2p.notify.windows.com/w/?token=abc",
+  ];
+  for (const ep of goodEndpoints) {
+    assert(
+      validatePushSubscriptionInput({ endpoint: ep, p256dh, auth: authB64 }).valid,
+      `Endpoint oficial permitido deve ser aceito: ${new URL(ep).host}`
+    );
+  }
+
+  assert(
+    !validatePushSubscriptionInput({
+      endpoint: "https://fcm.googleapis.com/fcm/send/abc",
+      p256dh: Buffer.alloc(32).toString("base64"),
+      auth: authB64,
+    }).valid,
+    "p256dh menor que 65 bytes deve ser rejeitado"
+  );
+  assert(
+    !validatePushSubscriptionInput({
+      endpoint: "https://fcm.googleapis.com/fcm/send/abc",
+      p256dh,
+      auth: Buffer.alloc(8).toString("base64"),
+    }).valid,
+    "auth diferente de 16 bytes deve ser rejeitado"
+  );
+
+  // Teste real do endpoint POST /api/doorbell/devices contra SSRF
+  const ssrfSessions = new Map<string, any>();
+  const ssrfSessionStore: SessionStoreAdapter = {
+    async create(d) {
+      const r = { ...d, userExists: true };
+      ssrfSessions.set(d.id, r);
+      return r;
+    },
+    async findUnique(id) {
+      return ssrfSessions.get(id) || null;
+    },
+    async revokeById() {
+      return true;
+    },
+    async revokeAllForUser() {
+      return 0;
+    },
+  };
+  setSessionStoreForTesting(ssrfSessionStore);
+  const origAuthSecretEnv = process.env.AUTH_SECRET;
+  process.env.AUTH_SECRET = "test_doorbell_auth_secret_32_characters_minimum";
+  try {
+    const { token: devResToken } = await createAuthenticatedSessionToken(
+      { id: "usr_push_1", name: "Morador Push", email: "push@test.local", role: "USER" },
+      undefined,
+      ssrfSessionStore
+    );
+    const ssrfReq = new NextRequest("http://localhost:3000/api/doorbell/devices", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${devResToken}`,
+      },
+      body: JSON.stringify({
+        endpoint: "https://169.254.169.254/latest/meta-data",
+        p256dh,
+        auth: authB64,
+      }),
+    });
+    const ssrfRes = await devicesPost(ssrfReq);
+    assert(ssrfRes.status === 400, "POST /api/doorbell/devices deve bloquear endpoint SSRF com HTTP 400");
+  } finally {
+    setSessionStoreForTesting(null);
+    process.env.AUTH_SECRET = origAuthSecretEnv;
+  }
+
+  // --------------------------------------------------------------------------
+  // 13. Regras Comerciais da Campainha (FREE, PRO, Downgrade, Expirado, Pausado)
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 13. Testando Regras Comerciais da Campainha (FREE, PRO, Downgrade e Vencido):");
+  const freeFirstDynamic = checkQrCreationAllowance(
+    {
+      id: "u_free_0",
+      role: "USER",
+      plan: { name: "FREE", maxQRCodes: 5, maxDynamicQRs: 1, dynamicQRs: true, analytics: true, exportSvg: false, exportPdf: false, customLogo: false, campaigns: false },
+      qrCodeCount: 0,
+      activeStaticCount: 0,
+      activeDynamicCount: 0,
+      maxStaticQRs: 5,
+      maxDynamicQRs: 1,
+    },
+    true
+  );
+  assert(freeFirstDynamic.allowed === true, "FREE sem QR dinâmico ativo deve poder criar a Campainha (1 vaga dinâmica)");
+
+  const freeSecondDynamic = checkQrCreationAllowance(
+    {
+      id: "u_free_1",
+      role: "USER",
+      plan: { name: "FREE", maxQRCodes: 5, maxDynamicQRs: 1, dynamicQRs: true, analytics: true, exportSvg: false, exportPdf: false, customLogo: false, campaigns: false },
+      qrCodeCount: 0,
+      activeStaticCount: 0,
+      activeDynamicCount: 1,
+      maxStaticQRs: 5,
+      maxDynamicQRs: 1,
+    },
+    true
+  );
+  assert(freeSecondDynamic.allowed === false && freeSecondDynamic.code === "LIMIT_REACHED", "FREE com 1 QR dinâmico ativo deve bloquear criação da Campainha (LIMIT_REACHED)");
+
+  const proWithinQuota = checkQrCreationAllowance(
+    {
+      id: "u_pro_1",
+      role: "USER",
+      plan: { name: "PRO", maxQRCodes: 15, dynamicQRs: true, analytics: true, exportSvg: true, exportPdf: true, customLogo: true, campaigns: true },
+      qrCodeCount: 4,
+      currentMonthLimit: 15,
+    },
+    true
+  );
+  assert(proWithinQuota.allowed === true, "PRO com 4/15 criações no mês deve poder criar Campainha");
+
+  const pausedQrAvail = await evaluateDoorbellPublicAvailability({
+    id: "db_paused",
+    isActive: true,
+    qrCode: { id: "qr_p", status: "PAUSED", deletedAt: null },
+    user: { id: "u1", role: "USER", freeDynamicQrId: "qr_p", plan: { name: "PRO" }, subscription: null },
+  });
+  assert(!pausedQrAvail.allowed && pausedQrAvail.status === 403, "Campainha com QR Code pausado deve bloquear chamada (403)");
+
+  const expiredExtraAvail = await evaluateDoorbellPublicAvailability(
+    {
+      id: "db_exp",
+      isActive: true,
+      qrCode: { id: "qr_campainha", status: "ACTIVE", deletedAt: null },
+      user: {
+        id: "u_exp",
+        role: "USER",
+        freeDynamicQrId: "qr_outro_dinamico",
+        plan: { name: "PRO" },
+        subscription: { status: "ACTIVE", currentPeriodEnd: new Date(Date.now() - 86400000), plan: { name: "PRO" } },
+      },
+    },
+    async (_uid, pref) => pref
+  );
+  assert(!expiredExtraAvail.allowed && expiredExtraAvail.status === 403, "Plano vencido/downgrade fora da vaga freeDynamicQrId deve bloquear campainha (403)");
+
+  const expiredPrimarySlotAvail = await evaluateDoorbellPublicAvailability(
+    {
+      id: "db_exp_ok",
+      isActive: true,
+      qrCode: { id: "qr_campainha", status: "ACTIVE", deletedAt: null },
+      user: {
+        id: "u_exp",
+        role: "USER",
+        freeDynamicQrId: "qr_campainha",
+        plan: { name: "FREE" },
+        subscription: { status: "CANCELED", currentPeriodEnd: new Date(Date.now() - 86400000), plan: { name: "PRO" } },
+      },
+    },
+    async (_uid, pref) => pref
+  );
+  assert(expiredPrimarySlotAvail.allowed === true, "Campainha escolhida como vaga freeDynamicQrId continua ativa após downgrade/expiração");
+
+  // --------------------------------------------------------------------------
+  // 14. Limites de Sinalização, Expiração e Fail-Closed Produção
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 14. Testando Sinalização (Bytes/Teto/Expiração) e Fail-Closed Produção:");
+  let oversizedBlocked = false;
+  try {
+    await publishSignal("sig-limit-call", "offer", "visitor", { sdp: "A".repeat(MAX_SIGNAL_PAYLOAD_BYTES + 200) });
+  } catch (e) {
+    oversizedBlocked = e instanceof SignalPayloadTooLargeError;
+  }
+  assert(oversizedBlocked, "Payload de sinalização acima de 16KB deve ser rejeitado (413)");
+
+  await clearSignals("sig-cap-call");
+  for (let i = 0; i < MAX_SIGNALS_PER_CALL; i++) {
+    await publishSignal("sig-cap-call", "ice-candidate", "visitor", { idx: i });
+  }
+  let capBlocked = false;
+  try {
+    await publishSignal("sig-cap-call", "ice-candidate", "visitor", { idx: 999 });
+  } catch (e) {
+    capBlocked = e instanceof SignalQuotaExceededError;
+  }
+  assert(capBlocked, `Sinalização deve bloquear acima do teto de ${MAX_SIGNALS_PER_CALL} mensagens (429)`);
+  await clearSignals("sig-cap-call");
+
+  // Teste real /signal rejeitando chamada expirada (> 120s em RINGING)
+  const origSignalFindUnique = (prisma.doorbellCall as any).findUnique;
+  try {
+    await resetRateLimit("127.0.0.1:call_expired_99", "doorbell-signal");
+    (prisma.doorbellCall as any).findUnique = async () => ({
+      id: "call_expired_99",
+      sessionToken: hashDoorbellSessionToken("tok_exp"),
+      status: "RINGING",
+      startedAt: new Date(Date.now() - 180000),
+      doorbell: { userId: "o1", residents: [] },
+    });
+    const expSigReq = new NextRequest("http://localhost:3000/api/doorbell/calls/call_expired_99/signal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-session-token": "tok_exp" },
+      body: JSON.stringify({ type: "offer", payload: { sdp: "v=0" } }),
+    });
+    const expSigRes = await signalPost(expSigReq, { params: Promise.resolve({ callId: "call_expired_99" }) });
+    assert(expSigRes.status === 410, "POST /signal em chamada RINGING expirada (>120s) deve retornar HTTP 410 Gone");
+  } finally {
+    (prisma.doorbellCall as any).findUnique = origSignalFindUnique;
+  }
+
+  // Fail-closed em produção sem Upstash / TURN
+  const origNodeEnv = process.env.NODE_ENV;
+  const origUpstashUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const origUpstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const origTurnProv = process.env.DOORBELL_TURN_PROVIDER;
+  const origProdTurnUrls = process.env.WEBRTC_TURN_URLS;
+  try {
+    (process.env as any).NODE_ENV = "production";
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    process.env.DOORBELL_TURN_PROVIDER = "";
+    process.env.WEBRTC_TURN_URLS = "";
+
+    let prodSigFailedClosed = false;
+    try {
+      await publishSignal("prod-fail-closed", "offer", "visitor", { sdp: "v=0" });
+    } catch (e) {
+      prodSigFailedClosed = e instanceof DoorbellInfraUnavailableError;
+    }
+    assert(prodSigFailedClosed, "Produção sem Upstash Redis deve falhar fechado na sinalização (sem store em memória silencioso)");
+
+    const prodRl = await checkRateLimit("10.20.30.40", "doorbell-call");
+    assert(prodRl.allowed === false && prodRl.unavailable === true, "Produção sem Upstash Redis deve falhar fechado no rate-limit da campainha");
+
+    const prodTurn = await getIceServersAsync("prod-no-turn");
+    assert(prodTurn.unavailable === true, "Produção sem provedor TURN configurado deve sinalizar indisponibilidade (unavailable: true)");
+  } finally {
+    (process.env as any).NODE_ENV = origNodeEnv;
+    process.env.UPSTASH_REDIS_REST_URL = origUpstashUrl;
+    process.env.UPSTASH_REDIS_REST_TOKEN = origUpstashToken;
+    process.env.DOORBELL_TURN_PROVIDER = origTurnProv;
+    process.env.WEBRTC_TURN_URLS = origProdTurnUrls;
   }
 
   // --------------------------------------------------------------------------

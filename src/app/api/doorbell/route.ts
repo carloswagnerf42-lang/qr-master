@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { getUserPlanAndUsage, checkPermission } from "@/lib/permissions";
+import { getUserPlanAndUsage, checkQrCreationAllowance } from "@/lib/permissions";
 import { generateUniqueShortCode } from "@/lib/short-code";
 import { getAppUrl } from "@/lib/app-url";
 
@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Usuário não encontrado." }, { status: 404 });
     }
 
-    const canCreate = checkPermission(userContext, "create_qr");
+    const canCreate = checkQrCreationAllowance(userContext, true);
     if (!canCreate.allowed) {
       return NextResponse.json(
         {
@@ -116,27 +116,47 @@ export async function POST(req: NextRequest) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${session.id}))`;
       } catch {}
 
-      // Re-avaliação da cota do ciclo pelo ledger imutável dentro da transação
+      // Re-avaliação estrita da regra comercial (FREE = 1 dinâmico ativo; PRO/BUSINESS = ledger mensal)
+      const isFreePlan = userContext.plan?.name === "FREE";
       if (userContext.role !== "ADMIN") {
-        const currentMonthStart = userContext.currentMonthStart || new Date();
-        const currentCount = await tx.qRCodeCreationUsage.count({
-          where: {
-            userId: session.id,
-            createdAt: { gte: currentMonthStart },
-          },
-        });
+        if (isFreePlan) {
+          const maxDyn = userContext.maxDynamicQRs ?? userContext.plan?.maxDynamicQRs ?? 1;
+          const activeDynamicCount = await tx.qRCode.count({
+            where: {
+              userId: session.id,
+              deletedAt: null,
+              isDynamic: true,
+            },
+          });
+          if (activeDynamicCount >= maxDyn) {
+            const limitErr: any = new Error(
+              `O plano FREE inclui ${maxDyn} QR Code dinâmico ativo. Exclua o atual para liberar a vaga ou faça upgrade para o plano PRO.`
+            );
+            limitErr.code = "LIMIT_REACHED";
+            limitErr.status = 403;
+            throw limitErr;
+          }
+        } else {
+          const currentMonthStart = userContext.currentMonthStart || new Date();
+          const currentCount = await tx.qRCodeCreationUsage.count({
+            where: {
+              userId: session.id,
+              createdAt: { gte: currentMonthStart },
+            },
+          });
 
-        const effectiveLimit = userContext.currentMonthLimit ?? userContext.plan?.maxQRCodes ?? 5;
-        if (currentCount >= effectiveLimit) {
-          const resetDateStr = userContext.currentMonthEnd
-            ? new Date(userContext.currentMonthEnd).toLocaleDateString("pt-BR")
-            : "o próximo ciclo";
+          const effectiveLimit = userContext.currentMonthLimit ?? userContext.plan?.maxQRCodes ?? 15;
+          if (currentCount >= effectiveLimit) {
+            const resetDateStr = userContext.currentMonthEnd
+              ? new Date(userContext.currentMonthEnd).toLocaleDateString("pt-BR")
+              : "o próximo ciclo";
 
-          const reason = `Você atingiu o limite de ${effectiveLimit} criações do plano ${userContext.plan?.name || "FREE"} neste ciclo. Sua cota renova em ${resetDateStr}.`;
-          const limitErr: any = new Error(reason);
-          limitErr.code = "LIMIT_REACHED";
-          limitErr.status = 403;
-          throw limitErr;
+            const reason = `Você atingiu o limite de ${effectiveLimit} criações do plano ${userContext.plan?.name || "PRO"} neste ciclo. Sua cota renova em ${resetDateStr}.`;
+            const limitErr: any = new Error(reason);
+            limitErr.code = "LIMIT_REACHED";
+            limitErr.status = 403;
+            throw limitErr;
+          }
         }
       }
 
@@ -171,6 +191,19 @@ export async function POST(req: NextRequest) {
           styleConfig: defaultStyleConfig,
         },
       });
+
+      // Vincula a vaga dinâmica gratuita no FREE se ainda não definida
+      if (isFreePlan && userContext.role !== "ADMIN") {
+        await tx.user.updateMany({
+          where: {
+            id: session.id,
+            freeDynamicQrId: null,
+          },
+          data: {
+            freeDynamicQrId: qrCode.id,
+          },
+        });
+      }
 
       // Registra no ledger de cotas (1 criação consumida)
       await tx.qRCodeCreationUsage.create({

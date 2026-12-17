@@ -49,6 +49,7 @@ export interface WebRtcIceConfig {
   iceTransportPolicy?: "all" | "relay";
   provider?: "cloudflare" | "coturn" | "stun";
   degraded?: boolean;
+  unavailable?: boolean;
 }
 
 export interface DoorbellPublicData {

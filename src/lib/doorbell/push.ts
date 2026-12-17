@@ -9,6 +9,7 @@
 import crypto from "crypto";
 import { prisma } from "@/lib/db";
 import { getVapidDiagnostics } from "./vapid";
+import { validatePushSubscriptionInput } from "./push-validation";
 
 export interface PushNotificationPayload {
   title: string;
@@ -194,6 +195,19 @@ export async function notifyDoorbellResidents(
   // 3. Itera sobre cada dispositivo registrado
   for (const device of devices) {
     try {
+      const subValidation = validatePushSubscriptionInput({
+        endpoint: device.endpoint,
+        p256dh: device.p256dh,
+        auth: device.auth,
+      });
+      if (!subValidation.valid) {
+        failed++;
+        console.warn("[Web Push] Dispositivo rejeitado por validação SSRF/cripto:", {
+          deviceId: device.id,
+        });
+        continue;
+      }
+
       const authHeader = buildVapidAuthorizationHeader({
         endpoint: device.endpoint,
         publicKey: vapidPublicKey,
@@ -209,6 +223,7 @@ export async function notifyDoorbellResidents(
 
       const res = await fetch(device.endpoint, {
         method: "POST",
+        redirect: "error",
         headers: {
           TTL: "60",
           Urgency: "high",

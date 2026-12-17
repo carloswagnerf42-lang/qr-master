@@ -3,6 +3,11 @@ import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { getIceServersAsync } from "@/lib/doorbell/webrtc";
 import { getClientIp, checkRateLimit } from "@/lib/rate-limit";
+import { isCallSignalingActive } from "@/lib/doorbell/signaling";
+import {
+  extractVisitorSessionToken,
+  verifyDoorbellSessionToken,
+} from "@/lib/doorbell/session-token";
 
 export const dynamic = "force-dynamic";
 
@@ -12,11 +17,16 @@ export async function GET(
 ) {
   try {
     const { callId } = await params;
-    const { searchParams } = new URL(req.url);
 
     // 1. Rate-limiting estrito por IP contra abuso de emissão de credenciais (ação dedicada)
     const clientIp = getClientIp(req);
     const rateCheck = await checkRateLimit(clientIp, "ice-config");
+    if (rateCheck.unavailable) {
+      return NextResponse.json(
+        { error: "Serviço temporariamente indisponível." },
+        { status: 503 }
+      );
+    }
     if (!rateCheck.allowed) {
       return NextResponse.json(
         { error: "Muitas requisições de configuração ICE. Por favor, aguarde alguns instantes." },
@@ -40,23 +50,20 @@ export async function GET(
       return NextResponse.json({ error: "Chamada não encontrada." }, { status: 404 });
     }
 
-    // 3. Validação do ciclo de vida: bloqueia emissão de credenciais para chamadas finalizadas
-    if (call.status === "ENDED" || call.status === "DECLINED" || call.status === "MISSED") {
+    // 3. Validação do ciclo de vida e expiração
+    const lifecycle = isCallSignalingActive(call);
+    if (!lifecycle.active) {
       return NextResponse.json(
-        { error: "Chamada já encerrada. Não é possível obter credenciais ICE." },
+        { error: `${lifecycle.reason || "Chamada já encerrada."} Não é possível obter credenciais ICE.` },
         { status: 410 }
       );
     }
 
-    // 4. Validação estrita de autorização:
-    // - Visitante: sessionToken emitido na criação da chamada
-    // - Morador: sessão autenticada com vínculo de morador ou proprietário
-    const token =
-      req.headers.get("x-session-token") || searchParams.get("token");
-
+    // 4. Validação estrita de autorização (token hash sem query string, ou sessão autenticada)
+    const token = extractVisitorSessionToken(req, callId);
     let isAuthorized = false;
 
-    if (token && token === call.sessionToken) {
+    if (token && verifyDoorbellSessionToken(token, call.sessionToken)) {
       isAuthorized = true;
     } else {
       const session = await getSession(req);
@@ -75,8 +82,15 @@ export async function GET(
       return NextResponse.json({ error: "Não autorizado." }, { status: 403 });
     }
 
-    // 5. Emissão de credenciais ICE para a chamada com cabeçalhos transparentes de degradação
+    // 5. Emissão de credenciais ICE (falha fechado se TURN ausente em produção)
     const iceConfig = await getIceServersAsync(call.id);
+    if (iceConfig.unavailable) {
+      return NextResponse.json(
+        { error: "Serviço TURN indisponível em produção." },
+        { status: 503 }
+      );
+    }
+
     const response = NextResponse.json(iceConfig);
     response.headers.set("x-turn-provider", iceConfig.provider || "stun");
     response.headers.set("x-turn-degraded", iceConfig.degraded ? "true" : "false");

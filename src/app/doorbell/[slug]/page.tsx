@@ -268,10 +268,10 @@ export default function VisitorDoorbellPage({ params }: PageProps) {
       })
       .catch((err) => console.error("Erro ao criar Offer:", err));
 
-    // Conecta ao SSE de sinalização
-    const sse = new EventSource(
-      `/api/doorbell/calls/${activeCallId}/events?token=${token}`
-    );
+    // Conecta ao SSE de sinalização (autenticação por cookie HttpOnly, sem vazar token em query)
+    const sse = new EventSource(`/api/doorbell/calls/${activeCallId}/events`, {
+      withCredentials: true,
+    });
     eventSourceRef.current = sse;
 
     sse.addEventListener("signal", async (e: MessageEvent) => {
