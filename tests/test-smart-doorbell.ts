@@ -12,11 +12,17 @@
  * 8. Configuração de ICE servers (STUN padrão e suporte a TURN).
  */
 
+import crypto from "node:crypto";
+import { NextRequest } from "next/server";
 import { isInQuietHours } from "../src/lib/doorbell/quiet-hours";
 import { getIceServers, getTurnDiagnostics } from "../src/lib/doorbell/webrtc";
 import { GateController } from "../src/lib/doorbell/gate";
 import { publishSignal, getSignalsAfter, clearSignals } from "../src/lib/doorbell/signaling";
 import { generateVapidKeys, validateVapidPair, getVapidDiagnostics } from "../src/lib/doorbell/vapid";
+import { buildVapidAuthorizationHeader, encryptWebPushPayload } from "../src/lib/doorbell/push";
+import { POST as endCallPost } from "../src/app/api/doorbell/calls/[callId]/end/route";
+import { resolveCallEndTransition } from "../src/lib/doorbell/call-lifecycle";
+import { prisma } from "../src/lib/db";
 
 let passCount = 0;
 let failCount = 0;
@@ -334,6 +340,172 @@ async function runSmartDoorbellTests() {
     process.env.WEBRTC_TURN_SECRET = origTurnSecret;
     process.env.WEBRTC_TURN_USERNAME = origTurnUser;
     process.env.WEBRTC_TURN_CREDENTIAL = origTurnCred;
+  }
+
+  // --------------------------------------------------------------------------
+  // 10. Normalização de endReason após atendimento (DECLINED -> RESIDENT_HANGUP)
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 10. Testando Transição de endReason Após Atendimento:");
+  const declinedWhileRinging = resolveCallEndTransition({
+    currentStatus: "RINGING",
+    hasAnsweredAt: false,
+    requestedReason: "DECLINED",
+    sender: "resident",
+  });
+  assert(
+    declinedWhileRinging.finalStatus === "DECLINED" &&
+      declinedWhileRinging.finalReason === "DECLINED",
+    "Recusa antes de atender deve registrar status DECLINED e endReason DECLINED"
+  );
+
+  const declinedAfterAnswer = resolveCallEndTransition({
+    currentStatus: "ANSWERED",
+    hasAnsweredAt: true,
+    requestedReason: "DECLINED",
+    sender: "resident",
+  });
+  assert(
+    declinedAfterAnswer.finalStatus === "ENDED" &&
+      declinedAfterAnswer.finalReason === "RESIDENT_HANGUP",
+    "Encerramento após atendimento nunca deve gravar DECLINED; deve converter para RESIDENT_HANGUP"
+  );
+
+  const endedWithAnsweredAtOnly = resolveCallEndTransition({
+    currentStatus: "RINGING",
+    hasAnsweredAt: true,
+    requestedReason: "DECLINED",
+    sender: "resident",
+  });
+  assert(
+    endedWithAnsweredAtOnly.finalStatus === "ENDED" &&
+      endedWithAnsweredAtOnly.finalReason === "RESIDENT_HANGUP",
+    "Chamada com answeredAt preenchido e reason DECLINED deve normalizar para RESIDENT_HANGUP"
+  );
+
+  const visitorHangupAfterAnswer = resolveCallEndTransition({
+    currentStatus: "ANSWERED",
+    hasAnsweredAt: true,
+    requestedReason: "VISITOR_HANGUP",
+    sender: "visitor",
+  });
+  assert(
+    visitorHangupAfterAnswer.finalStatus === "ENDED" &&
+      visitorHangupAfterAnswer.finalReason === "VISITOR_HANGUP",
+    "Visitante desligando após atendimento deve manter VISITOR_HANGUP"
+  );
+
+  // Teste real do Route Handler POST /api/doorbell/calls/[callId]/end
+  const origFindUnique = (prisma.doorbellCall as any).findUnique;
+  const origUpdate = (prisma.doorbellCall as any).update;
+  let capturedEndUpdate: any = null;
+  try {
+    (prisma.doorbellCall as any).findUnique = async () => ({
+      id: "call-answered-01",
+      sessionToken: "visitor-secret-token",
+      status: "ANSWERED",
+      answeredAt: new Date(Date.now() - 12000),
+      doorbell: {
+        userId: "owner-1",
+        residents: [],
+      },
+    });
+    (prisma.doorbellCall as any).update = async (args: any) => {
+      capturedEndUpdate = args.data;
+      return { id: "call-answered-01", ...args.data };
+    };
+
+    const req = new NextRequest("http://localhost:3000/api/doorbell/calls/call-answered-01/end", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-session-token": "visitor-secret-token",
+      },
+      body: JSON.stringify({ reason: "DECLINED" }),
+    });
+    const res = await endCallPost(req, { params: Promise.resolve({ callId: "call-answered-01" }) });
+    const body = await res.json();
+    assert(res.status === 200, "Route handler /end deve retornar HTTP 200");
+    assert(body.endReason === "RESIDENT_HANGUP", "Resposta JSON /end deve normalizar DECLINED pós-atendimento para RESIDENT_HANGUP");
+    assert(capturedEndUpdate?.endReason === "RESIDENT_HANGUP", "Banco deve receber endReason RESIDENT_HANGUP (nunca DECLINED)");
+    assert(capturedEndUpdate?.status === "ENDED", "Banco deve receber status ENDED");
+  } finally {
+    (prisma.doorbellCall as any).findUnique = origFindUnique;
+    (prisma.doorbellCall as any).update = origUpdate;
+  }
+
+  // --------------------------------------------------------------------------
+  // 11. Criptografia RFC 8291 (aes128gcm) e Assinatura VAPID RFC 8292
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 11. Testando Criptografia Web Push RFC 8291 (aes128gcm) & VAPID ES256:");
+  const vapidPair = generateVapidKeys();
+  const subEcdh = crypto.createECDH("prime256v1");
+  subEcdh.generateKeys();
+  const p256dh = subEcdh.getPublicKey().toString("base64");
+  const authSecret = crypto.randomBytes(16);
+  const authB64 = authSecret.toString("base64");
+  const pushSample = JSON.stringify({
+    title: "🔔 Campainha Tocando!",
+    body: "Visitante na entrada.",
+    url: "/doorbell?callId=test-call-99",
+    callId: "test-call-99",
+  });
+
+  const encryptedPush = encryptWebPushPayload(pushSample, p256dh, authB64);
+  assert(encryptedPush.length > 86, "Payload Web Push aes128gcm deve conter cabeçalho de 86 bytes + ciphertext");
+
+  // Decriptação RFC 8291 ponta-a-ponta com a chave privada do dispositivo assinante
+  const salt = encryptedPush.subarray(0, 16);
+  const rs = encryptedPush.readUInt32BE(16);
+  const idlen = encryptedPush.readUInt8(20);
+  const asPub = encryptedPush.subarray(21, 21 + idlen);
+  const cipherAndTag = encryptedPush.subarray(21 + idlen);
+  const ciphertext = cipherAndTag.subarray(0, cipherAndTag.length - 16);
+  const tag = cipherAndTag.subarray(cipherAndTag.length - 16);
+
+  const shared = subEcdh.computeSecret(asPub);
+  const hmac = (k: Buffer, d: Buffer) => crypto.createHmac("sha256", k).update(d).digest();
+  const prkKey = hmac(authSecret, shared);
+  const ikm = hmac(
+    prkKey,
+    Buffer.concat([Buffer.from("WebPush: info\x00"), subEcdh.getPublicKey(), asPub, Buffer.from([0x01])])
+  );
+  const prk = hmac(salt, ikm);
+  const cek = hmac(prk, Buffer.from("Content-Encoding: aes128gcm\x00\x01")).subarray(0, 16);
+  const nonce = hmac(prk, Buffer.from("Content-Encoding: nonce\x00\x01")).subarray(0, 12);
+  const decipher = crypto.createDecipheriv("aes-128-gcm", cek, nonce);
+  decipher.setAuthTag(tag);
+  const decryptedPadded = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  const decryptedStr = decryptedPadded.subarray(0, decryptedPadded.length - 1).toString("utf8");
+
+  assert(rs === 4096 && idlen === 65, "Cabeçalho aes128gcm deve seguir rs=4096 e chave P-256 de 65 bytes");
+  assert(decryptedStr === pushSample, "Payload decriptado RFC 8291 deve coincidir exatamente com JSON original");
+
+  const vapidAuth = buildVapidAuthorizationHeader({
+    endpoint: "https://web.push.apple.com/test-endpoint",
+    publicKey: vapidPair.publicKey,
+    privateKey: vapidPair.privateKey,
+    subject: "mailto:qrmasterdigital@gmail.com",
+  });
+  const jwtMatch = vapidAuth.match(/^vapid t=([^,]+), k=(.+)$/);
+  assert(Boolean(jwtMatch), "Cabeçalho VAPID deve seguir formato vapid t=<jwt>, k=<publicKey>");
+  if (jwtMatch) {
+    const [hdr, pay, sig] = jwtMatch[1].split(".");
+    const decodedPay = JSON.parse(Buffer.from(pay, "base64url").toString("utf8"));
+    const pubRaw = Buffer.from(vapidPair.publicKey, "base64url");
+    const pubJwk = crypto.createPublicKey({
+      key: {
+        kty: "EC",
+        crv: "P-256",
+        x: pubRaw.subarray(1, 33).toString("base64url"),
+        y: pubRaw.subarray(33, 65).toString("base64url"),
+      },
+      format: "jwk",
+    });
+    const verifier = crypto.createVerify("SHA256");
+    verifier.update(`${hdr}.${pay}`);
+    const sigValid = verifier.verify({ key: pubJwk, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"));
+    assert(decodedPay.aud === "https://web.push.apple.com", "JWT VAPID deve usar origem da Apple/FCM como aud");
+    assert(sigValid === true, "Assinatura ECDSA P-256 do JWT VAPID deve validar criptograficamente");
   }
 
   // --------------------------------------------------------------------------

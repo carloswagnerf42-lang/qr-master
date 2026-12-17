@@ -37,6 +37,7 @@ self.addEventListener("push", (event) => {
     vibrate: [300, 100, 300, 100, 400],
     data: {
       url: data.url || "/doorbell",
+      callId: data.callId || null,
     },
     actions: [
       { action: "answer", title: "Atender" },
@@ -51,17 +52,50 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
-  const targetUrl = event.notification.data?.url || "/doorbell";
+  const rawUrl = event.notification.data?.url || "/doorbell";
+  const callId = event.notification.data?.callId || null;
+
+  if (event.action === "dismiss" && callId) {
+    event.waitUntil(
+      fetch(`/api/doorbell/calls/${encodeURIComponent(callId)}/end`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "DECLINED" }),
+      }).catch(() => {})
+    );
+    return;
+  }
+
+  const targetUrl =
+    event.action === "answer" && rawUrl.includes("?")
+      ? `${rawUrl}&action=answer`
+      : event.action === "answer"
+      ? `${rawUrl}?action=answer`
+      : rawUrl;
 
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
-      // Se houver uma aba aberta, foca nela e navega para a URL
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clientList) => {
+      // Se houver uma janela aberta na origem do QR MASTER, foca e envia a chamada imediatamente
       for (const client of clientList) {
-        if (client.url.includes("/doorbell") && "focus" in client) {
+        if ("focus" in client) {
+          try {
+            if ("navigate" in client && client.url !== new URL(targetUrl, self.location.origin).href) {
+              await client.navigate(targetUrl);
+            }
+          } catch {}
+          try {
+            client.postMessage({
+              type: "DOORBELL_CALL_NOTIFICATION",
+              callId,
+              url: targetUrl,
+              action: event.action || "open",
+            });
+          } catch {}
           return client.focus();
         }
       }
-      // Caso contrário, abre uma nova janela
+      // Caso contrário (app fechado/tela bloqueada), abre nova janela direto na chamada
       if (self.clients.openWindow) {
         return self.clients.openWindow(targetUrl);
       }

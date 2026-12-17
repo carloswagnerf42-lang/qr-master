@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
 import { publishSignal } from "@/lib/doorbell/signaling";
 import { DoorbellCallEndReason } from "@/lib/doorbell/types";
+import { resolveCallEndTransition } from "@/lib/doorbell/call-lifecycle";
 
 export const dynamic = "force-dynamic";
 
@@ -59,17 +60,12 @@ export async function POST(
     }
 
     const now = new Date();
-    let finalStatus = "ENDED";
-
-    if (call.status === "RINGING") {
-      if (reason === "DECLINED") {
-        finalStatus = "DECLINED";
-      } else if (reason === "TIMEOUT") {
-        finalStatus = "MISSED";
-      } else {
-        finalStatus = "MISSED";
-      }
-    }
+    const { finalStatus, finalReason } = resolveCallEndTransition({
+      currentStatus: call.status,
+      hasAnsweredAt: Boolean(call.answeredAt),
+      requestedReason: reason,
+      sender,
+    });
 
     const durationSeconds = call.answeredAt
       ? Math.max(0, Math.round((now.getTime() - new Date(call.answeredAt).getTime()) / 1000))
@@ -81,14 +77,14 @@ export async function POST(
         status: finalStatus,
         endedAt: now,
         durationSeconds,
-        endReason: reason,
+        endReason: finalReason,
       },
     });
 
     // Emite sinal de encerramento para a outra ponta
     await publishSignal(callId, "call:ended", sender, {
       callId,
-      reason,
+      reason: finalReason,
       durationSeconds,
       status: finalStatus,
     });
@@ -97,6 +93,7 @@ export async function POST(
       success: true,
       callId,
       status: finalStatus,
+      endReason: finalReason,
       durationSeconds,
     });
   } catch (error) {

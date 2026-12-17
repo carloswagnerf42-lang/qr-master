@@ -39,6 +39,7 @@ export default function DoorbellDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [doorbell, setDoorbell] = useState<any>(null);
   const [incomingCall, setIncomingCall] = useState<any>(null);
+  const [autoAnswerCall, setAutoAnswerCall] = useState(false);
 
   // Formulário de Criação / Edição
   const [formName, setFormName] = useState("Minha Residência");
@@ -55,7 +56,25 @@ export default function DoorbellDashboardPage() {
   const [addingResident, setAddingResident] = useState(false);
 
   useEffect(() => {
-    loadDoorbellData();
+    const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    const callIdFromUrl = params?.get("callId") || undefined;
+    const shouldAutoAnswer = params?.get("action") === "answer";
+    loadDoorbellData(callIdFromUrl, shouldAutoAnswer);
+
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      const handleSwMessage = (event: MessageEvent) => {
+        if (event.data?.type === "DOORBELL_CALL_NOTIFICATION") {
+          loadDoorbellData(
+            event.data.callId || undefined,
+            event.data.action === "answer"
+          );
+        }
+      };
+      navigator.serviceWorker.addEventListener("message", handleSwMessage);
+      return () => {
+        navigator.serviceWorker.removeEventListener("message", handleSwMessage);
+      };
+    }
   }, []);
 
   // Polling para detecção de chamada recebida enquanto o painel estiver aberto
@@ -86,9 +105,8 @@ export default function DoorbellDashboardPage() {
     return () => clearInterval(interval);
   }, [doorbell?.id, incomingCall]);
 
-  async function loadDoorbellData() {
+  async function loadDoorbellData(targetCallId?: string, shouldAutoAnswer = false) {
     try {
-      setLoading(false);
       const res = await fetch("/api/doorbell");
       if (res.ok) {
         const data = await res.json();
@@ -100,6 +118,29 @@ export default function DoorbellDashboardPage() {
           setFormIsActive(data.doorbell.isActive ?? true);
           setFormQuietStart(data.doorbell.quietHoursStart || "");
           setFormQuietEnd(data.doorbell.quietHoursEnd || "");
+
+          if (targetCallId) {
+            const matchedCall = data.doorbell.calls?.find(
+              (c: any) => c.id === targetCallId && c.status === "RINGING"
+            );
+            if (matchedCall) {
+              setAutoAnswerCall(shouldAutoAnswer);
+              setIncomingCall(matchedCall);
+            }
+            if (typeof window !== "undefined" && window.location.search.includes("callId=")) {
+              window.history.replaceState({}, "", "/doorbell");
+            }
+          } else {
+            const active = data.doorbell.calls?.find(
+              (c: any) =>
+                c.status === "RINGING" &&
+                Date.now() - new Date(c.startedAt).getTime() < 45000
+            );
+            if (active && !incomingCall) {
+              setAutoAnswerCall(false);
+              setIncomingCall(active);
+            }
+          }
         }
       }
     } catch (e) {
@@ -244,8 +285,10 @@ export default function DoorbellDashboardPage() {
           callId={incomingCall.id}
           doorbellName={doorbell.name}
           entrance={doorbell.entrance}
+          autoAnswer={autoAnswerCall}
           onClose={() => {
             setIncomingCall(null);
+            setAutoAnswerCall(false);
             loadDoorbellData();
           }}
         />
@@ -609,7 +652,8 @@ export default function DoorbellDashboardPage() {
                       {doorbell.calls.map((call: any) => (
                         <tr key={call.id}>
                           <td className="py-3">
-                            {call.status === "ANSWERED" ? (
+                            {call.status === "ANSWERED" ||
+                            (call.status === "ENDED" && (call.answeredAt || call.answeredBy || call.durationSeconds > 0)) ? (
                               <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold inline-flex items-center gap-1">
                                 <CheckCircle2 className="w-3 h-3" />
                                 <span>Atendida</span>

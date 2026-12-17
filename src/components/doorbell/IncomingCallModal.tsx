@@ -20,6 +20,7 @@ interface IncomingCallModalProps {
   callId: string;
   doorbellName: string;
   entrance: string;
+  autoAnswer?: boolean;
   onClose: () => void;
 }
 
@@ -27,6 +28,7 @@ export function IncomingCallModal({
   callId,
   doorbellName,
   entrance,
+  autoAnswer = false,
   onClose,
 }: IncomingCallModalProps) {
   const [stage, setStage] = useState<"RINGING" | "ANSWERING" | "IN_CALL" | "REJECTED" | "CONFLICT">("RINGING");
@@ -46,10 +48,14 @@ export function IncomingCallModal({
   const chimeIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const callStartTimeRef = useRef<number | null>(null);
 
-  // 1. Inicia som de campainha sintetizado via Web Audio API (Ding-Dong)
+  // 1. Inicia som de campainha sintetizado via Web Audio API (Ding-Dong) e atende se veio da ação direta
   useEffect(() => {
-    playDingDongChime();
-    chimeIntervalRef.current = setInterval(playDingDongChime, 3000);
+    if (autoAnswer) {
+      handleAnswerCall();
+    } else {
+      playDingDongChime();
+      chimeIntervalRef.current = setInterval(playDingDongChime, 3000);
+    }
 
     return () => {
       stopChime();
@@ -266,17 +272,25 @@ export function IncomingCallModal({
     }, 1000);
   }
 
-  async function handleDecline() {
+  async function endCallWithReason(reason: "DECLINED" | "RESIDENT_HANGUP") {
     stopChime();
     cleanupMedia();
     try {
       await fetch(`/api/doorbell/calls/${callId}/end`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason: "DECLINED" }),
+        body: JSON.stringify({ reason }),
       });
     } catch {}
     onClose();
+  }
+
+  async function handleDecline() {
+    await endCallWithReason("DECLINED");
+  }
+
+  async function handleHangup() {
+    await endCallWithReason("RESIDENT_HANGUP");
   }
 
   function toggleMute() {
@@ -389,7 +403,7 @@ export function IncomingCallModal({
                 </button>
 
                 <button
-                  onClick={handleDecline}
+                  onClick={handleHangup}
                   className="p-3.5 rounded-full bg-red-600 hover:bg-red-500 text-white shadow-lg shadow-red-600/30 transition-all"
                 >
                   <PhoneOff className="w-5 h-5" />

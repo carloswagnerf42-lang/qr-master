@@ -93,15 +93,24 @@ export async function POST(
       entrance: doorbell.entrance,
     });
 
-    // 6. Disparo assíncrono de Web Push para dispositivos registrados dos moradores
-    notifyDoorbellResidents(doorbell.id, {
-      title: "🔔 Campainha Tocando!",
-      body: `Visitante chamando na entrada: ${doorbell.entrance || "Principal"}.`,
-      url: `/doorbell?callId=${call.id}`,
-    }).catch((err) => console.warn("Falha no disparo em segundo plano de push:", err));
+    // 6. Disparo de Web Push em paralelo com obtenção ICE (garante entrega antes de encerrar a função serverless)
+    const [pushOutcome, iceResult] = await Promise.allSettled([
+      notifyDoorbellResidents(doorbell.id, {
+        title: "🔔 Campainha Tocando!",
+        body: `Visitante chamando na entrada: ${doorbell.entrance || "Principal"}.`,
+        url: `/doorbell?callId=${call.id}`,
+        callId: call.id,
+      }),
+      getIceServersAsync(call.id),
+    ]);
+
+    if (pushOutcome.status === "rejected") {
+      console.warn("Falha no disparo de Web Push:", pushOutcome.reason);
+    }
 
     // 7. Retorno seguro para o visitante com telemetria transparente
-    const iceConfig = await getIceServersAsync(call.id);
+    const iceConfig =
+      iceResult.status === "fulfilled" ? iceResult.value : await getIceServersAsync(call.id);
     const response = NextResponse.json({
       callId: call.id,
       sessionToken,

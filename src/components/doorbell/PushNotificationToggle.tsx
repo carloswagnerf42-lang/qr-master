@@ -17,22 +17,66 @@ export function PushNotificationToggle() {
     }
   }, []);
 
+  function encodePushKey(keyBuffer: ArrayBuffer | null): string {
+    if (!keyBuffer) return "";
+    const bytes = new Uint8Array(keyBuffer);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary);
+  }
+
+  async function syncSubscriptionWithBackend(sub: PushSubscription): Promise<boolean> {
+    const p256dh = encodePushKey(sub.getKey("p256dh"));
+    const auth = encodePushKey(sub.getKey("auth"));
+    if (!sub.endpoint || !p256dh || !auth) return false;
+
+    const res = await fetch("/api/doorbell/devices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        endpoint: sub.endpoint,
+        p256dh,
+        auth,
+        deviceType: /mobile|iphone|ipad|android/i.test(navigator.userAgent) ? "Mobile" : "Desktop",
+      }),
+    });
+    return res.ok;
+  }
+
   async function checkExistingSubscription() {
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
     try {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg) {
         const sub = await reg.pushManager.getSubscription();
-        setIsSubscribed(!!sub);
+        if (sub) {
+          const synced = await syncSubscriptionWithBackend(sub).catch(() => false);
+          setIsSubscribed(synced);
+          return;
+        }
       }
+      setIsSubscribed(false);
     } catch (e) {
       console.warn("Erro ao checar subscrição push:", e);
     }
   }
 
   async function handleEnablePush() {
-    if (!("Notification" in window)) {
-      setMessage("Este navegador não suporta notificações de sistema.");
+    const ua = typeof navigator !== "undefined" ? navigator.userAgent.toLowerCase() : "";
+    const isIos = /iphone|ipad|ipod/.test(ua);
+    const isStandalone =
+      typeof window !== "undefined" &&
+      (window.matchMedia("(display-mode: standalone)").matches || (window.navigator as any).standalone === true);
+
+    if (isIos && !isStandalone) {
+      setMessage("No iPhone, adicione o site à Tela de Início (Compartilhar → Adicionar à Tela de Início) e abra pelo ícone para ativar notificações.");
+      return;
+    }
+
+    if (!("Notification" in window) || !("PushManager" in window) || !("serviceWorker" in navigator)) {
+      setMessage("Este navegador não suporta Web Push.");
       return;
     }
 
@@ -53,52 +97,33 @@ export function PushNotificationToggle() {
       const reg = await navigator.serviceWorker.register("/sw.js");
       await navigator.serviceWorker.ready;
 
-      // 3. Obtém ou cria a subscrição push
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-        const appServerKey = vapidPublicKey
-          ? urlBase64ToUint8Array(vapidPublicKey)
-          : new Uint8Array([
-              4, 233, 110, 21, 14, 15, 87, 12, 98, 45, 12, 90, 77, 43, 21, 65,
-              88, 99, 12, 45, 67, 89, 12, 43, 65, 87, 98, 12, 34, 56, 78, 90,
-              12, 34, 56, 78, 90, 12, 34, 56, 78, 90, 12, 34, 56, 78, 90, 12,
-              34, 56, 78, 90, 12, 34, 56, 78, 90, 12, 34, 56, 78, 90
-            ]);
-
-        try {
-          sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: appServerKey as unknown as BufferSource,
-          });
-        } catch {
-          // Fallback de autorização se o navegador rejeitar chave em ambiente sem VAPID
-        }
+      // 3. Obtém ou cria a subscrição push com VAPID oficial
+      const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+      if (!vapidPublicKey) {
+        setMessage("Chave pública VAPID não configurada no servidor.");
+        return;
       }
 
-      // 4. Envia dados para o backend registrar o aparelho
-      const endpoint = sub ? sub.endpoint : `local-device-${Date.now()}`;
-      const p256dh = sub ? btoa(String.fromCharCode.apply(null, Array.from(new Uint8Array(sub.getKey("p256dh") || new ArrayBuffer(0))))) : "local";
-      const auth = sub ? btoa(String.fromCharCode.apply(null, Array.from(new Uint8Array(sub.getKey("auth") || new ArrayBuffer(0))))) : "local";
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        const appServerKey = urlBase64ToUint8Array(vapidPublicKey);
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey as unknown as BufferSource,
+        });
+      }
 
-      const res = await fetch("/api/doorbell/devices", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          endpoint,
-          p256dh,
-          auth,
-          deviceType: /mobile/i.test(navigator.userAgent) ? "Mobile" : "Desktop",
-        }),
-      });
-
-      if (res.ok) {
+      // 4. Envia dados reais (ECDH P-256 + auth) para o backend registrar o aparelho
+      const ok = await syncSubscriptionWithBackend(sub);
+      if (ok) {
         setIsSubscribed(true);
         setMessage("Notificações ativadas com sucesso neste aparelho!");
+      } else {
+        setMessage("Não foi possível registrar o dispositivo na campainha.");
       }
     } catch (err: any) {
       console.error("Erro ao ativar push:", err);
-      setMessage(err.message || "Erro ao configurar notificações no dispositivo.");
+      setMessage(err?.message || "Erro ao configurar notificações no dispositivo.");
     } finally {
       setLoading(false);
     }
