@@ -91,6 +91,16 @@ const nextConfig = {
           },
         ],
       },
+      {
+        // Libera câmera e microfone na própria origem exclusivamente para as rotas da Campainha Inteligente
+        source: '/doorbell/:path*',
+        headers: [
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(self), microphone=(self), geolocation=()',
+          },
+        ],
+      },
     ];
   },
 };

@@ -83,6 +83,38 @@ interface MockUser {
   subscription?: MockSubscription | null;
 }
 
+// Relógio simulado (fake clock) para garantir determinismo temporal estrito independente da data de execução
+const RealDate = globalThis.Date;
+let fakeClockTime: number | null = null;
+
+class MockDate extends RealDate {
+  constructor(...args: any[]) {
+    if (args.length === 0) {
+      super(fakeClockTime !== null ? fakeClockTime : RealDate.now());
+    } else if (args.length === 1) {
+      super(args[0]);
+    } else {
+      super(...(args as [any, any, any?, any?, any?, any?, any?]));
+    }
+  }
+
+  static now(): number {
+    return fakeClockTime !== null ? fakeClockTime : RealDate.now();
+  }
+}
+
+globalThis.Date = MockDate as any;
+
+function withFakeClock<T>(simulatedNow: Date | number, fn: () => T): T {
+  const previous = fakeClockTime;
+  fakeClockTime = typeof simulatedNow === "number" ? simulatedNow : simulatedNow.getTime();
+  try {
+    return fn();
+  } finally {
+    fakeClockTime = previous;
+  }
+}
+
 // Função de avaliação de contexto idêntica a getUserPlanContext (sem rede)
 function evaluateUserContext(user: MockUser, usages: MockUsage[], now: Date): {
   active: boolean;
@@ -94,75 +126,77 @@ function evaluateUserContext(user: MockUser, usages: MockUsage[], now: Date): {
   currentMonthStart: Date;
   currentMonthEnd: Date;
 } {
-  const active = isSubscriptionActive(user.subscription ? {
-    status: user.subscription.status,
-    currentPeriodEnd: user.subscription.currentPeriodEnd,
-    cancelAtPeriodEnd: user.subscription.cancelAtPeriodEnd,
-  } : null);
-
-  const { isYearly, currentMonthStart, currentMonthEnd } = calculateUserMonthlyQuotaWindow(
-    user.createdAt,
-    user.subscription ? {
-      currentPeriodStart: user.subscription.currentPeriodStart,
-      currentPeriodEnd: user.subscription.currentPeriodEnd,
+  return withFakeClock(now, () => {
+    const active = isSubscriptionActive(user.subscription ? {
       status: user.subscription.status,
-    } : null
-  );
+      currentPeriodEnd: user.subscription.currentPeriodEnd,
+      cancelAtPeriodEnd: user.subscription.cancelAtPeriodEnd,
+    } : null);
 
-  let plan: PlanDetails = DEFAULT_FREE_PLAN;
-  if (user.role === "ADMIN") {
-    plan = { name: "ADMIN", maxQRCodes: 999999, dynamicQRs: true, analytics: true, exportSvg: true, exportPdf: true, customLogo: true, campaigns: true };
-  } else if (active && user.subscription?.planName === "PRO") {
-    plan = { name: "PRO", maxQRCodes: 15, dynamicQRs: true, analytics: true, exportSvg: true, exportPdf: true, customLogo: true, campaigns: true };
-  } else if (active && user.subscription?.planName === "BUSINESS") {
-    plan = { name: "BUSINESS", maxQRCodes: 999999, dynamicQRs: true, analytics: true, exportSvg: true, exportPdf: true, customLogo: true, campaigns: true };
-  } else if (user.planName === "FREE") {
-    plan = DEFAULT_FREE_PLAN;
-  } else if (active && user.planName === "PRO") {
-    plan = { name: "PRO", maxQRCodes: 15, dynamicQRs: true, analytics: true, exportSvg: true, exportPdf: true, customLogo: true, campaigns: true };
-  } else {
-    // Sem assinatura ativa e plano pago -> recai no FREE
-    plan = DEFAULT_FREE_PLAN;
-  }
+    const { isYearly, currentMonthStart, currentMonthEnd } = calculateUserMonthlyQuotaWindow(
+      user.createdAt,
+      user.subscription ? {
+        currentPeriodStart: user.subscription.currentPeriodStart,
+        currentPeriodEnd: user.subscription.currentPeriodEnd,
+        status: user.subscription.status,
+      } : null
+    );
 
-  const currentMonthLimit = resolveMonthlyQuota(plan, isYearly);
-  const effectivePlan: PlanDetails = {
-    ...plan,
-    maxQRCodes: currentMonthLimit,
-  };
+    let plan: PlanDetails = DEFAULT_FREE_PLAN;
+    if (user.role === "ADMIN") {
+      plan = { name: "ADMIN", maxQRCodes: 999999, dynamicQRs: true, analytics: true, exportSvg: true, exportPdf: true, customLogo: true, campaigns: true };
+    } else if (active && user.subscription?.planName === "PRO") {
+      plan = { name: "PRO", maxQRCodes: 15, dynamicQRs: true, analytics: true, exportSvg: true, exportPdf: true, customLogo: true, campaigns: true };
+    } else if (active && user.subscription?.planName === "BUSINESS") {
+      plan = { name: "BUSINESS", maxQRCodes: 999999, dynamicQRs: true, analytics: true, exportSvg: true, exportPdf: true, customLogo: true, campaigns: true };
+    } else if (user.planName === "FREE") {
+      plan = DEFAULT_FREE_PLAN;
+    } else if (active && user.planName === "PRO") {
+      plan = { name: "PRO", maxQRCodes: 15, dynamicQRs: true, analytics: true, exportSvg: true, exportPdf: true, customLogo: true, campaigns: true };
+    } else {
+      // Sem assinatura ativa e plano pago -> recai no FREE
+      plan = DEFAULT_FREE_PLAN;
+    }
 
-  // Contagem no ledger a partir de currentMonthStart
-  const monthQrCodeCount = usages.filter(
-    (u) => u.userId === user.id && u.createdAt.getTime() >= currentMonthStart.getTime()
-  ).length;
+    const currentMonthLimit = resolveMonthlyQuota(plan, isYearly);
+    const effectivePlan: PlanDetails = {
+      ...plan,
+      maxQRCodes: currentMonthLimit,
+    };
 
-  const totalQrCodeCount = usages.filter((u) => u.userId === user.id && u.qrCodeId !== null).length;
+    // Contagem no ledger a partir de currentMonthStart
+    const monthQrCodeCount = usages.filter(
+      (u) => u.userId === user.id && u.createdAt.getTime() >= currentMonthStart.getTime()
+    ).length;
 
-  const userContext: UserPlanContext = {
-    id: user.id,
-    role: user.role,
-    plan: effectivePlan,
-    qrCodeCount: monthQrCodeCount,
-    totalQrCodeCount,
-    currentMonthLimit,
-    currentMonthStart,
-    currentMonthEnd,
-    isYearly,
-    subscriptionStatus: user.subscription?.status || null,
-  };
+    const totalQrCodeCount = usages.filter((u) => u.userId === user.id && u.qrCodeId !== null).length;
 
-  const evalResult = evalQuotaCanCreate(effectivePlan, monthQrCodeCount, user.role);
+    const userContext: UserPlanContext = {
+      id: user.id,
+      role: user.role,
+      plan: effectivePlan,
+      qrCodeCount: monthQrCodeCount,
+      totalQrCodeCount,
+      currentMonthLimit,
+      currentMonthStart,
+      currentMonthEnd,
+      isYearly,
+      subscriptionStatus: user.subscription?.status || null,
+    };
 
-  return {
-    active,
-    effectivePlan,
-    monthQrCodeCount,
-    remainingQRCodes: evalResult.remainingQRCodes,
-    canCreate: evalResult.canCreate,
-    reasonIfBlocked: evalResult.reasonIfBlocked,
-    currentMonthStart,
-    currentMonthEnd,
-  };
+    const evalResult = evalQuotaCanCreate(effectivePlan, monthQrCodeCount, user.role);
+
+    return {
+      active,
+      effectivePlan,
+      monthQrCodeCount,
+      remainingQRCodes: evalResult.remainingQRCodes,
+      canCreate: evalResult.canCreate,
+      reasonIfBlocked: evalResult.reasonIfBlocked,
+      currentMonthStart,
+      currentMonthEnd,
+    };
+  });
 }
 
 console.log(`\n${CYAN}========================================================================${RESET}`);
@@ -467,7 +501,7 @@ console.log(`\n${YELLOW}--- CENÁRIO G: Falha / Ausência de renovação (Grace 
 
   // Dentro do Grace Period de 5 dias (ex: 3 dias após vencimento)
   const nowGrace = new Date(subEnd.getTime() + 3 * 24 * 60 * 60 * 1000);
-  const isGraceActive = isSubscriptionActive(subPastDue);
+  const isGraceActive = withFakeClock(nowGrace, () => isSubscriptionActive(subPastDue));
   // Testando com relógio simulado
   const graceEnd = new Date(subEnd.getTime() + 5 * 24 * 60 * 60 * 1000);
   const inGrace = graceEnd > nowGrace;

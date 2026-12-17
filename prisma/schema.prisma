@@ -41,6 +41,7 @@ model User {
   passwordResetTokens PasswordResetToken[]
   sessions      Session[]
   qrCreationUsages QRCodeCreationUsage[]
+  doorbells     Doorbell[]
 
   @@index([email])
 }
@@ -194,6 +195,7 @@ model QRCode {
   scans       QRCodeScan[]
   generatedFiles GeneratedFile[]
   creationUsages QRCodeCreationUsage[]
+  doorbell    Doorbell?
 
   @@index([userId])
   @@index([shortCode])
@@ -390,3 +392,87 @@ model RefundRequest {
   @@index([requestedAt])
 }
 
+model Doorbell {
+  id              String             @id @default(cuid())
+  userId          String
+  name            String
+  slug            String             @unique
+  entrance        String             @default("Entrada Principal")
+  welcomeMessage  String?
+  isActive        Boolean            @default(true)
+  quietHoursStart String?            // Ex: "22:00"
+  quietHoursEnd   String?            // Ex: "07:00"
+  qrCodeId        String?            @unique
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  qrCode          QRCode?            @relation(fields: [qrCodeId], references: [id], onDelete: SetNull)
+  residents       DoorbellResident[]
+  calls           DoorbellCall[]
+
+  @@index([userId])
+  @@index([slug])
+  @@index([isActive])
+}
+
+model DoorbellResident {
+  id              String            @id @default(cuid())
+  doorbellId      String
+  userId          String?
+  name            String
+  email           String
+  phone           String?
+  role            String            @default("RESIDENT") // OWNER, RESIDENT
+  isNotifyEnabled Boolean           @default(true)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  doorbell        Doorbell          @relation(fields: [doorbellId], references: [id], onDelete: Cascade)
+  devices         DoorbellDevice[]
+  answeredCalls   DoorbellCall[]
+
+  @@index([doorbellId])
+  @@index([email])
+}
+
+model DoorbellDevice {
+  id          String           @id @default(cuid())
+  residentId  String
+  endpoint    String           @unique
+  p256dh      String
+  auth        String
+  userAgent   String?
+  deviceType  String?          // Mobile, Desktop, Tablet
+  lastSeenAt  DateTime         @default(now())
+  createdAt   DateTime         @default(now())
+
+  resident    DoorbellResident @relation(fields: [residentId], references: [id], onDelete: Cascade)
+
+  @@index([residentId])
+  @@index([endpoint])
+}
+
+model DoorbellCall {
+  id               String            @id @default(uuid())
+  doorbellId       String
+  sessionToken     String            @unique
+  status           String            @default("RINGING") // RINGING, ANSWERED, DECLINED, MISSED, ENDED, TIMEOUT
+  answeredById     String?
+  startedAt        DateTime          @default(now())
+  answeredAt       DateTime?
+  endedAt          DateTime?
+  durationSeconds  Int               @default(0)
+  visitorIpHash    String?
+  visitorUserAgent String?
+  endReason        String?           // USER_HANGUP, RESIDENT_HANGUP, TIMEOUT, REJECTED, MISSED
+  createdAt        DateTime          @default(now())
+
+  doorbell         Doorbell          @relation(fields: [doorbellId], references: [id], onDelete: Cascade)
+  answeredBy       DoorbellResident? @relation(fields: [answeredById], references: [id], onDelete: SetNull)
+
+  @@index([doorbellId])
+  @@index([sessionToken])
+  @@index([status])
+  @@index([createdAt])
+}

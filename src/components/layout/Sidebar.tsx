@@ -22,6 +22,7 @@ import {
   Sparkles,
   FolderDown,
   MessageCircle,
+  Bell,
 } from "lucide-react";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { triggerNewQRCreation } from "@/lib/qr-events";
@@ -59,6 +60,7 @@ export function Sidebar({ user }: SidebarProps) {
     { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
     { name: "Criar QR Code", href: "/create", icon: PlusCircle, highlight: true },
     { name: "Meus QR Codes", href: "/my-qrs", icon: QrCode },
+    { name: "Minha Campainha", href: "/doorbell", icon: Bell },
     { name: "Arquivos Salvos", href: "/files", icon: FolderDown },
     { name: "Campanhas", href: "/campaigns", icon: Megaphone },
     { name: "Analytics", href: "/analytics", icon: BarChart3 },

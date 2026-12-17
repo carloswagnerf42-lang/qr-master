@@ -15,6 +15,7 @@ export interface RateLimitResult {
   remaining: number;
   retryAfter: number; // segundos até liberar
   resetAt: number;    // timestamp Unix em ms
+  unavailable?: boolean;
 }
 
 export type RateLimitAction =
@@ -33,7 +34,13 @@ export type RateLimitAction =
   | "password-change"
   | "account-delete"
   | "passwordChange"
-  | "deleteAccount";
+  | "deleteAccount"
+  | "doorbell-call"
+  | "doorbellCall"
+  | "doorbell-signal"
+  | "doorbellSignal"
+  | "ice-config"
+  | "iceConfig";
 
 // Namespaces dedicados e isolados para cada limitador
 export const RATE_LIMIT_NAMESPACES: Record<RateLimitAction, string> = {
@@ -53,6 +60,12 @@ export const RATE_LIMIT_NAMESPACES: Record<RateLimitAction, string> = {
   "account-delete": "qr-master:rl:delete-account",
   passwordChange: "qr-master:rl:password-change",
   deleteAccount: "qr-master:rl:delete-account",
+  "doorbell-call": "qr-master:rl:doorbell-call",
+  doorbellCall: "qr-master:rl:doorbell-call",
+  "doorbell-signal": "qr-master:rl:doorbell-signal",
+  doorbellSignal: "qr-master:rl:doorbell-signal",
+  "ice-config": "qr-master:rl:ice-config",
+  iceConfig: "qr-master:rl:ice-config",
 };
 
 // Configurações por endpoint preservando os limites auditados
@@ -136,6 +149,36 @@ export const RATE_LIMIT_CONFIGS: Record<RateLimitAction, RateLimitConfig> = {
     maxAttempts: 5,
     windowSeconds: 15 * 60, // 15 minutos
     errorMessage: "Muitas tentativas de exclusão de conta em curto intervalo. Por favor, aguarde alguns minutos.",
+  },
+  "doorbell-call": {
+    maxAttempts: 10,
+    windowSeconds: 60, // 60 segundos
+    errorMessage: "Muitas chamadas iniciadas recentemente. Por favor, aguarde alguns instantes antes de tentar novamente.",
+  },
+  doorbellCall: {
+    maxAttempts: 10,
+    windowSeconds: 60,
+    errorMessage: "Muitas chamadas iniciadas recentemente. Por favor, aguarde alguns instantes antes de tentar novamente.",
+  },
+  "doorbell-signal": {
+    maxAttempts: 120,
+    windowSeconds: 60, // 60 segundos por IP:callId
+    errorMessage: "Limite de sinais WebRTC excedido. Por favor, aguarde alguns instantes.",
+  },
+  doorbellSignal: {
+    maxAttempts: 120,
+    windowSeconds: 60,
+    errorMessage: "Limite de sinais WebRTC excedido. Por favor, aguarde alguns instantes.",
+  },
+  "ice-config": {
+    maxAttempts: 20,
+    windowSeconds: 60, // 60 segundos
+    errorMessage: "Muitas requisições de configuração ICE. Por favor, aguarde alguns instantes.",
+  },
+  iceConfig: {
+    maxAttempts: 20,
+    windowSeconds: 60,
+    errorMessage: "Muitas requisições de configuração ICE. Por favor, aguarde alguns instantes.",
   },
 };
 
@@ -244,6 +287,18 @@ function cleanupLocalStore(now: number): void {
 }
 
 /**
+ * Normaliza ações com alias para o identificador canônico
+ */
+export function normalizeRateLimitAction(action: RateLimitAction): RateLimitAction {
+  if (action === "passwordChange") return "password-change";
+  if (action === "deleteAccount") return "account-delete";
+  if (action === "doorbellCall") return "doorbell-call";
+  if (action === "doorbellSignal") return "doorbell-signal";
+  if (action === "iceConfig") return "ice-config";
+  return action;
+}
+
+/**
  * Executa verificação in-memory direta (usada como fallback quando Redis falha ou não está configurado)
  */
 export function checkRateLimitLocal(
@@ -251,12 +306,7 @@ export function checkRateLimitLocal(
   action: RateLimitAction,
   nowMs?: number
 ): RateLimitResult {
-  const canonicalAction: RateLimitAction =
-    action === "passwordChange"
-      ? "password-change"
-      : action === "deleteAccount"
-      ? "account-delete"
-      : action;
+  const canonicalAction = normalizeRateLimitAction(action);
   const now = typeof nowMs === "number" ? nowMs : Date.now();
   const config = RATE_LIMIT_CONFIGS[canonicalAction];
   const safeIdentifier = getSafeRateLimitIdentifier(identifier);
@@ -301,13 +351,7 @@ export function checkRateLimitLocal(
  * Limpa o estado in-memory do identificador
  */
 export function resetLocalRateLimit(identifier: string, action?: RateLimitAction): void {
-  const canonicalAction: RateLimitAction | undefined = action
-    ? action === "passwordChange"
-      ? "password-change"
-      : action === "deleteAccount"
-      ? "account-delete"
-      : action
-    : undefined;
+  const canonicalAction: RateLimitAction | undefined = action ? normalizeRateLimitAction(action) : undefined;
   const safeIdentifier = getSafeRateLimitIdentifier(identifier);
   if (canonicalAction) {
     rateLimitStore.delete(`${canonicalAction}:${safeIdentifier}`);
@@ -318,6 +362,15 @@ export function resetLocalRateLimit(identifier: string, action?: RateLimitAction
     } else if (canonicalAction === "account-delete") {
       rateLimitStore.delete(`deleteAccount:${safeIdentifier}`);
       rateLimitStore.delete(`deleteAccount:${identifier}`);
+    } else if (canonicalAction === "doorbell-call") {
+      rateLimitStore.delete(`doorbellCall:${safeIdentifier}`);
+      rateLimitStore.delete(`doorbellCall:${identifier}`);
+    } else if (canonicalAction === "doorbell-signal") {
+      rateLimitStore.delete(`doorbellSignal:${safeIdentifier}`);
+      rateLimitStore.delete(`doorbellSignal:${identifier}`);
+    } else if (canonicalAction === "ice-config") {
+      rateLimitStore.delete(`iceConfig:${safeIdentifier}`);
+      rateLimitStore.delete(`iceConfig:${identifier}`);
     }
   } else {
     for (const key of Array.from(rateLimitStore.keys())) {
@@ -500,6 +553,54 @@ function getRatelimitInstances(): Record<RateLimitAction, Ratelimit> {
         ),
         prefix: RATE_LIMIT_NAMESPACES.deleteAccount,
       }),
+      "doorbell-call": new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(
+          RATE_LIMIT_CONFIGS["doorbell-call"].maxAttempts,
+          `${RATE_LIMIT_CONFIGS["doorbell-call"].windowSeconds} s`
+        ),
+        prefix: RATE_LIMIT_NAMESPACES["doorbell-call"],
+      }),
+      doorbellCall: new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(
+          RATE_LIMIT_CONFIGS.doorbellCall.maxAttempts,
+          `${RATE_LIMIT_CONFIGS.doorbellCall.windowSeconds} s`
+        ),
+        prefix: RATE_LIMIT_NAMESPACES.doorbellCall,
+      }),
+      "doorbell-signal": new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(
+          RATE_LIMIT_CONFIGS["doorbell-signal"].maxAttempts,
+          `${RATE_LIMIT_CONFIGS["doorbell-signal"].windowSeconds} s`
+        ),
+        prefix: RATE_LIMIT_NAMESPACES["doorbell-signal"],
+      }),
+      doorbellSignal: new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(
+          RATE_LIMIT_CONFIGS.doorbellSignal.maxAttempts,
+          `${RATE_LIMIT_CONFIGS.doorbellSignal.windowSeconds} s`
+        ),
+        prefix: RATE_LIMIT_NAMESPACES.doorbellSignal,
+      }),
+      "ice-config": new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(
+          RATE_LIMIT_CONFIGS["ice-config"].maxAttempts,
+          `${RATE_LIMIT_CONFIGS["ice-config"].windowSeconds} s`
+        ),
+        prefix: RATE_LIMIT_NAMESPACES["ice-config"],
+      }),
+      iceConfig: new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(
+          RATE_LIMIT_CONFIGS.iceConfig.maxAttempts,
+          `${RATE_LIMIT_CONFIGS.iceConfig.windowSeconds} s`
+        ),
+        prefix: RATE_LIMIT_NAMESPACES.iceConfig,
+      }),
     };
   }
 
@@ -585,12 +686,7 @@ export async function checkRateLimit(
   action: RateLimitAction,
   nowMs?: number
 ): Promise<RateLimitResult> {
-  const canonicalAction: RateLimitAction =
-    action === "passwordChange"
-      ? "password-change"
-      : action === "deleteAccount"
-      ? "account-delete"
-      : action;
+  const canonicalAction = normalizeRateLimitAction(action);
 
   // Se nowMs fornecido explicitamente para simulação determinística de tempo em testes,
   // utiliza diretamente o rate limiter in-memory.
@@ -599,6 +695,22 @@ export async function checkRateLimit(
   }
 
   const isIp = isIpAddress(identifier);
+
+  const isDoorbellStrictAction =
+    canonicalAction === "doorbell-call" ||
+    canonicalAction === "doorbell-signal" ||
+    canonicalAction === "ice-config";
+  const isProd = process.env.NODE_ENV === "production";
+
+  if (isProd && isDoorbellStrictAction && !getHashSecret()) {
+    return {
+      allowed: false,
+      remaining: 0,
+      retryAfter: 30,
+      resetAt: Date.now() + 30000,
+      unavailable: true,
+    };
+  }
 
   // DECISÃO EXPLÍCITA DE PRODUÇÃO / PRIVACIDADE:
   // Se o identificador for IP, verificar disponibilidade de segredo HMAC
@@ -618,6 +730,15 @@ export async function checkRateLimit(
 
   const redis = getRedisClient();
   if (!redis) {
+    if (isProd && isDoorbellStrictAction) {
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfter: 30,
+        resetAt: Date.now() + 30000,
+        unavailable: true,
+      };
+    }
     return checkRateLimitLocal(identifier, canonicalAction);
   }
 
@@ -632,9 +753,18 @@ export async function checkRateLimit(
 
     const res = await executeWithTimeout(limiter.limit(safeIdentifier), REDIS_TIMEOUT_MS);
 
-    // Se o SDK internamente indicou timeout, ativamos o fallback local para não gerar fail-open
+    // Se o SDK internamente indicou timeout, ativamos o fallback local (ou fail-closed em produção na campainha)
     if ((res as any).reason === "timeout") {
       logRedisFallback(new Error("SDK_TIMEOUT"), canonicalAction);
+      if (isProd && isDoorbellStrictAction) {
+        return {
+          allowed: false,
+          remaining: 0,
+          retryAfter: 30,
+          resetAt: Date.now() + 30000,
+          unavailable: true,
+        };
+      }
       return checkRateLimitLocal(identifier, canonicalAction);
     }
 
@@ -649,6 +779,15 @@ export async function checkRateLimit(
     };
   } catch (error) {
     logRedisFallback(error, canonicalAction);
+    if (isProd && isDoorbellStrictAction) {
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfter: 30,
+        resetAt: Date.now() + 30000,
+        unavailable: true,
+      };
+    }
     // Em caso de falha ou timeout do Redis, executa rate limiting local (SEM fail-open)
     return checkRateLimitLocal(identifier, canonicalAction);
   }
@@ -666,13 +805,7 @@ export async function resetRateLimit(
   identifier: string,
   action?: RateLimitAction
 ): Promise<void> {
-  const canonicalAction: RateLimitAction | undefined = action
-    ? action === "passwordChange"
-      ? "password-change"
-      : action === "deleteAccount"
-      ? "account-delete"
-      : action
-    : undefined;
+  const canonicalAction: RateLimitAction | undefined = action ? normalizeRateLimitAction(action) : undefined;
   const isIp = isIpAddress(identifier);
 
   // 1. Sempre limpa o cache local de fallback
@@ -725,12 +858,7 @@ export function createRateLimitResponse(
   retryAfter: number,
   resetAt?: number
 ): NextResponse {
-  const canonicalAction: RateLimitAction =
-    action === "passwordChange"
-      ? "password-change"
-      : action === "deleteAccount"
-      ? "account-delete"
-      : action;
+  const canonicalAction = normalizeRateLimitAction(action);
   const config = RATE_LIMIT_CONFIGS[canonicalAction];
   const safeRetryAfter = Math.max(1, retryAfter);
   const headers: Record<string, string> = {
