@@ -43,6 +43,10 @@ export default function TemplatesPage() {
 
   const handleUseTemplate = (t: TemplateItem) => {
     if (!requireCreationQuota()) return;
+    if (t.type === "doorbell") {
+      router.push("/doorbell");
+      return;
+    }
     // Stores selected template in sessionStorage for the /create page
     sessionStorage.setItem("qrmaster_selected_template", JSON.stringify(t));
     router.push("/create");

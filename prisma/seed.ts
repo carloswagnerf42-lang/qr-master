@@ -450,6 +450,29 @@ async function main() {
   // 7. Templates Prontos
   const templates = [
     {
+      name: "Campainha Inteligente",
+      category: "Residencial / Segurança",
+      type: "doorbell",
+      description: "Receba visitantes por videochamada diretamente no seu celular, sem precisar instalar aplicativo.",
+      content: JSON.stringify({
+        doorbellName: "Minha Residência",
+        entrance: "Portão Social",
+        welcomeMessage: "Toque a campainha para ser atendido por vídeo no celular do morador.",
+      }),
+      styleConfig: JSON.stringify({
+        dotsColor: "#0284c7",
+        dotsType: "rounded",
+        cornerSquareColor: "#0369a1",
+        cornerDotColor: "#38bdf8",
+        bgColor: "#ffffff",
+        frame: "scan-me",
+        frameText: "TOCAR CAMPAINHA",
+        frameColor: "#0369a1",
+        errorCorrectionLevel: "H",
+      }),
+      isPopular: true,
+    },
+    {
       name: "WhatsApp Comercial",
       category: "Vendas",
       type: "whatsapp",

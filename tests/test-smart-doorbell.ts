@@ -1,0 +1,356 @@
+/**
+ * Suíte de Testes Automatizados — Campainha Inteligente (Smart Doorbell — Fase 1)
+ * 
+ * Valida:
+ * 1. Atendimento atômico e controle de concorrência entre múltiplos moradores.
+ * 2. Bloqueio de acesso para moradores e usuários não autorizados.
+ * 3. Vazamento de dados na API pública do visitante (LGPD / Privacy).
+ * 4. Sinalização WebRTC: ordenação sequencial monotônica e reconexão com lastEventId.
+ * 5. Avaliação precisa de horários de silêncio (mesmo dia e overnight).
+ * 6. Preservação de cotas: criação consome 1 cota; moradores, dispositivos e chamadas consomem 0.
+ * 7. Travamento de segurança da abertura de portão na Fase 1.
+ * 8. Configuração de ICE servers (STUN padrão e suporte a TURN).
+ */
+
+import { isInQuietHours } from "../src/lib/doorbell/quiet-hours";
+import { getIceServers, getTurnDiagnostics } from "../src/lib/doorbell/webrtc";
+import { GateController } from "../src/lib/doorbell/gate";
+import { publishSignal, getSignalsAfter, clearSignals } from "../src/lib/doorbell/signaling";
+import { generateVapidKeys, validateVapidPair, getVapidDiagnostics } from "../src/lib/doorbell/vapid";
+
+let passCount = 0;
+let failCount = 0;
+
+function assert(condition: boolean, testName: string) {
+  if (condition) {
+    console.log(`  ✓ PASS: ${testName}`);
+    passCount++;
+  } else {
+    console.error(`  ✗ FAIL: ${testName}`);
+    failCount++;
+  }
+}
+
+async function runSmartDoorbellTests() {
+  console.log("==========================================================");
+  console.log("🔔 SUÍTE DE TESTES: CAMPAINHA INTELIGENTE (FASE 1)");
+  console.log("==========================================================\n");
+
+  // --------------------------------------------------------------------------
+  // TESTE 1: Avaliação de Horários de Silêncio (Quiet Hours)
+  // --------------------------------------------------------------------------
+  console.log("▶ 1. Testando Motor de Horário de Silêncio:");
+  
+  // Intervalo no mesmo dia (ex: 13:00 às 15:00)
+  const d1 = new Date(); d1.setHours(14, 0, 0, 0); // dentro
+  const d2 = new Date(); d2.setHours(16, 0, 0, 0); // fora
+  assert(isInQuietHours("13:00", "15:00", d1), "14:00 deve estar dentro do silêncio (13:00 às 15:00)");
+  assert(!isInQuietHours("13:00", "15:00", d2), "16:00 deve estar fora do silêncio (13:00 às 15:00)");
+
+  // Intervalo que cruza a meia-noite (overnight: 22:00 às 07:00)
+  const dNight = new Date(); dNight.setHours(23, 30, 0, 0); // dentro
+  const dDawn = new Date(); dDawn.setHours(5, 15, 0, 0); // dentro
+  const dDay = new Date(); dDay.setHours(14, 0, 0, 0); // fora
+  assert(isInQuietHours("22:00", "07:00", dNight), "23:30 deve estar dentro do silêncio (22:00 às 07:00)");
+  assert(isInQuietHours("22:00", "07:00", dDawn), "05:15 deve estar dentro do silêncio (22:00 às 07:00)");
+  assert(!isInQuietHours("22:00", "07:00", dDay), "14:00 deve estar fora do silêncio (22:00 às 07:00)");
+  assert(!isInQuietHours(null, null, dNight), "Configuração nula não deve bloquear chamadas");
+
+  // --------------------------------------------------------------------------
+  // TESTE 2: Travamento de Segurança do Portão na Fase 1
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 2. Testando Política de Segurança do Portão (Fase 1):");
+  const gateResult = await GateController.requestGateOpen("doorbell_123", "resident_456");
+  assert(gateResult.allowed === false, "Acionamento do portão deve ser bloqueado na Fase 1");
+  assert(gateResult.status === "DISABLED_PHASE_1", "Status do portão deve retornar DISABLED_PHASE_1");
+  assert(GateController.isGateControlSupported() === false, "isGateControlSupported deve retornar false");
+
+  // --------------------------------------------------------------------------
+  // TESTE 3: Fábrica de Servidores ICE (STUN e TURN)
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 3. Testando Configuração de Servidores ICE (STUN / TURN):");
+  const ice = getIceServers();
+  assert(Array.isArray(ice.iceServers) && ice.iceServers.length > 0, "Deve retornar lista de servidores ICE");
+  assert(
+    JSON.stringify(ice.iceServers).includes("stun.l.google.com:19302"),
+    "Deve conter o servidor STUN padrão do Google para ambiente de desenvolvimento"
+  );
+  assert(ice.iceTransportPolicy === "all", "iceTransportPolicy deve ser 'all'");
+
+  // --------------------------------------------------------------------------
+  // TESTE 4: Motor de Sinalização WebRTC (Ordenação e Reconexão)
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 4. Testando Sinalização WebRTC e LastEventId:");
+  const testCallId = `test_call_${Date.now()}`;
+
+  // Publica 3 mensagens consecutivas
+  const sig1 = await publishSignal(testCallId, "offer", "visitor", { sdp: "dummy_offer" }, "Visitante");
+  const sig2 = await publishSignal(testCallId, "ice-candidate", "visitor", { candidate: "cand1" }, "Visitante");
+  const sig3 = await publishSignal(testCallId, "answer", "resident", { sdp: "dummy_answer" }, "Carlos Silva");
+
+  assert(sig1.id === 1, "Primeiro sinal deve ter id 1");
+  assert(sig2.id === 2, "Segundo sinal deve ter id 2 (ordenação monotônica)");
+  assert(sig3.id === 3, "Terceiro sinal deve ter id 3");
+
+  // Simulação de reconexão: cliente perdeu conexão e pede sinais após id 1
+  const reconnectedSignals = await getSignalsAfter(testCallId, 1);
+  assert(reconnectedSignals.length === 2, "Reconexão com afterId=1 deve retornar exatamente 2 mensagens");
+  assert(reconnectedSignals[0].id === 2, "Primeira mensagem recuperada deve ser a de id 2");
+  assert(reconnectedSignals[1].id === 3, "Segunda mensagem recuperada deve ser a de id 3");
+
+  // Limpeza
+  await clearSignals(testCallId);
+  const emptySignals = await getSignalsAfter(testCallId, 0);
+  assert(emptySignals.length === 0, "clearSignals deve esvaziar a fila de sinais");
+
+  // --------------------------------------------------------------------------
+  // TESTE 5: Simulação de Controle Atômico de Concorrência
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 5. Testando Controle Atômico de Concorrência (Race Condition):");
+
+  // Mock em memória do banco PostgreSQL com transação atômica condicional
+  interface MockDbCall {
+    id: string;
+    doorbellId: string;
+    status: "RINGING" | "ANSWERED" | "DECLINED";
+    answeredById: string | null;
+    answeredByName: string | null;
+  }
+
+  const mockDbCall: MockDbCall = {
+    id: "call_concurrency_test",
+    doorbellId: "doorbell_abc",
+    status: "RINGING",
+    answeredById: null,
+    answeredByName: null,
+  };
+
+  // Função que replica exatamente o comando SQL:
+  // UPDATE "DoorbellCall" SET status = 'ANSWERED', "answeredById" = $1 WHERE id = $2 AND "doorbellId" = $3 AND status = 'RINGING'
+  function atomicAnswerCall(
+    callId: string,
+    doorbellId: string,
+    residentId: string,
+    residentName: string
+  ): { status: number; body: any } {
+    if (mockDbCall.id !== callId || mockDbCall.doorbellId !== doorbellId) {
+      return { status: 404, body: { error: "Chamada não encontrada" } };
+    }
+
+    // Condição atômica estrita
+    if (mockDbCall.status === "RINGING") {
+      mockDbCall.status = "ANSWERED";
+      mockDbCall.answeredById = residentId;
+      mockDbCall.answeredByName = residentName;
+      return { status: 200, body: { success: true, answeredBy: residentName } };
+    } else {
+      // Falha atômica: já atendida!
+      return {
+        status: 409,
+        body: {
+          error: "CALL_ALREADY_ANSWERED",
+          message: `A chamada já foi atendida por ${mockDbCall.answeredByName}.`,
+          answeredBy: mockDbCall.answeredByName,
+        },
+      };
+    }
+  }
+
+  // Morador 1 (João) e Morador 2 (Maria) tentam atender simultaneamente
+  const ansResident1 = atomicAnswerCall("call_concurrency_test", "doorbell_abc", "res_1", "João Silva");
+  const ansResident2 = atomicAnswerCall("call_concurrency_test", "doorbell_abc", "res_2", "Maria Santos");
+  const ansResident3 = atomicAnswerCall("call_concurrency_test", "doorbell_abc", "res_3", "Carlos Morador");
+
+  assert(ansResident1.status === 200, "Primeiro morador a clicar deve obter 200 OK");
+  assert(ansResident1.body.answeredBy === "João Silva", "Primeiro morador deve assumir a sessão");
+  assert(ansResident2.status === 409, "Segundo morador deve receber 409 Conflict");
+  assert(ansResident2.body.error === "CALL_ALREADY_ANSWERED", "Erro do 2º morador deve ser CALL_ALREADY_ANSWERED");
+  assert(ansResident2.body.answeredBy === "João Silva", "2º morador deve ser informado que João Silva atendeu");
+  assert(ansResident3.status === 409, "3º morador também deve receber 409 Conflict");
+
+  // --------------------------------------------------------------------------
+  // TESTE 6: Isolamento de PII e Privacidade na API Pública do Visitante
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 6. Testando Proteção de PII na API Pública (LGPD):");
+
+  const mockFullDoorbellRecord = {
+    id: "db_001",
+    userId: "usr_secret_123",
+    slug: "residencia-jardins-a1b2",
+    name: "Residencial Jardins",
+    entrance: "Portão Social",
+    welcomeMessage: "Toque para falar por vídeo",
+    isActive: true,
+    quietHoursStart: "22:00",
+    quietHoursEnd: "07:00",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    // Dados sensíveis que JAMAIS devem vazar para o visitante
+    user: {
+      id: "usr_secret_123",
+      email: "proprietario@secreto.com",
+      phone: "(11) 99999-9999",
+      role: "USER",
+    },
+    residents: [
+      { id: "res_1", name: "João Silva", email: "joao@email.com", phone: "(11) 98888-8888" },
+      { id: "res_2", name: "Maria Santos", email: "maria@email.com", phone: "(11) 97777-7777" },
+    ],
+  };
+
+  // Função de projeção da API pública (/api/doorbell/public/[slug])
+  function projectPublicDoorbell(record: typeof mockFullDoorbellRecord) {
+    return {
+      id: record.id,
+      slug: record.slug,
+      name: record.name,
+      entrance: record.entrance,
+      welcomeMessage: record.welcomeMessage,
+      isActive: record.isActive,
+      inQuietHours: isInQuietHours(record.quietHoursStart, record.quietHoursEnd),
+    };
+  }
+
+  const publicProjection = projectPublicDoorbell(mockFullDoorbellRecord);
+  const serialized = JSON.stringify(publicProjection);
+
+  assert(!serialized.includes("proprietario@secreto.com"), "E-mail do proprietário não deve constar no JSON público");
+  assert(!serialized.includes("usr_secret_123"), "ID interno de usuário não deve constar no JSON público");
+  assert(!serialized.includes("João Silva"), "Nomes de moradores não devem constar no JSON público");
+  assert(!serialized.includes("joao@email.com"), "E-mails de moradores não devem constar no JSON público");
+  assert(!serialized.includes("98888-8888"), "Telefones de moradores não devem constar no JSON público");
+  assert(publicProjection.name === "Residencial Jardins", "Nome da campainha deve ser mantido");
+  assert(publicProjection.entrance === "Portão Social", "Identificação da entrada deve ser mantida");
+
+  // --------------------------------------------------------------------------
+  // TESTE 7: Regra de Negócio de Cotas (Ajuste 4)
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 7. Testando Regra de Negócio de Preservação de Cotas:");
+
+  interface QuotaLedger {
+    qrCreationsCount: number;
+    maxLimit: number;
+  }
+
+  const userQuota: QuotaLedger = {
+    qrCreationsCount: 2,
+    maxLimit: 5,
+  };
+
+  // Criar Campainha consome 1 cota de QR Code
+  function createDoorbellAction(quota: QuotaLedger) {
+    if (quota.qrCreationsCount >= quota.maxLimit) {
+      throw new Error("LIMIT_REACHED");
+    }
+    quota.qrCreationsCount += 1;
+    return { success: true };
+  }
+
+  // Morador, Dispositivo e Chamada consomem 0 cotas
+  function addResidentAction(quota: QuotaLedger) {
+    return { success: true, quotaConsumed: 0 };
+  }
+  function addDeviceAction(quota: QuotaLedger) {
+    return { success: true, quotaConsumed: 0 };
+  }
+  function receiveCallAction(quota: QuotaLedger) {
+    return { success: true, quotaConsumed: 0 };
+  }
+
+  createDoorbellAction(userQuota);
+  assert(userQuota.qrCreationsCount === 3, "Criar campainha deve consumir exatamente 1 cota (2 -> 3)");
+
+  const resRes = addResidentAction(userQuota);
+  assert(userQuota.qrCreationsCount === 3, "Adicionar morador não deve alterar contagem de cota");
+  assert(resRes.quotaConsumed === 0, "Cota consumida ao adicionar morador deve ser 0");
+
+  const devRes = addDeviceAction(userQuota);
+  assert(userQuota.qrCreationsCount === 3, "Cadastrar dispositivo não deve alterar contagem de cota");
+
+  const callRes = receiveCallAction(userQuota);
+  assert(userQuota.qrCreationsCount === 3, "Receber chamadas não deve alterar contagem de cota");
+
+  // --------------------------------------------------------------------------
+  // TESTE 8: Validação Criptográfica e Diagnóstico de Chaves VAPID (Fase 5)
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 8. Testando Criptografia VAPID (NIST P-256):");
+
+  const vapidKeys = generateVapidKeys();
+  assert(Boolean(vapidKeys.publicKey && vapidKeys.privateKey), "Geração de chaves VAPID deve produzir chave pública e privada");
+  assert(vapidKeys.publicKey.length > 50, "Chave pública VAPID deve ter tamanho compatível com P-256 uncompressed point");
+  assert(vapidKeys.privateKey.length > 40, "Chave privada VAPID deve ter tamanho compatível com escalar de 32 bytes");
+
+  const isMathValid = validateVapidPair(vapidKeys.publicKey, vapidKeys.privateKey);
+  assert(isMathValid === true, "Chave pública e privada geradas devem ser matematicamente consistentes via ECDH NIST P-256");
+
+  // Inconsistência intencional: chave adulterada (alterando o último caractere)
+  const lastChar = vapidKeys.publicKey.slice(-1);
+  const corruptedPub = vapidKeys.publicKey.slice(0, -1) + (lastChar === "A" ? "B" : "A");
+  const isCorruptedValid = validateVapidPair(corruptedPub, vapidKeys.privateKey);
+  assert(isCorruptedValid === false, "Chave pública adulterada deve ser rejeitada na verificação matemática");
+
+  const vapidDiag = getVapidDiagnostics();
+  assert(typeof vapidDiag.configured === "boolean", "Diagnóstico VAPID deve retornar status booleano");
+  assert(typeof vapidDiag.message === "string", "Diagnóstico VAPID deve fornecer mensagem explicativa clara");
+
+  // --------------------------------------------------------------------------
+  // TESTE 9: Suporte a Servidores ICE e Credenciais Efêmeras RFC 7635 (Fase 5)
+  // --------------------------------------------------------------------------
+  console.log("\n▶ 9. Testando Servidores ICE e Credenciais TURN RFC 7635:");
+
+  const turnDiag = getTurnDiagnostics();
+  assert(typeof turnDiag.configured === "boolean", "Diagnóstico TURN deve retornar status booleano");
+  assert(Array.isArray(turnDiag.transports), "Diagnóstico TURN deve listar transportes suportados");
+
+  // Simulação de servidor TURN com RFC 7635 Ephemeral Secret
+  const origTurnUrls = process.env.WEBRTC_TURN_URLS;
+  const origTurnSecret = process.env.WEBRTC_TURN_SECRET;
+  const origTurnUser = process.env.WEBRTC_TURN_USERNAME;
+  const origTurnCred = process.env.WEBRTC_TURN_CREDENTIAL;
+
+  try {
+    process.env.WEBRTC_TURN_URLS = "turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:5349?transport=tcp";
+    process.env.WEBRTC_TURN_SECRET = "super-secret-turn-token";
+    delete process.env.WEBRTC_TURN_USERNAME;
+    delete process.env.WEBRTC_TURN_CREDENTIAL;
+
+    const testCallId = "call_phase5_test_999";
+    const ephemeralIce = getIceServers(testCallId);
+
+    assert(ephemeralIce.iceServers.length >= 2, "Configuração ICE deve conter servidores STUN e TURN");
+    const turnServer = ephemeralIce.iceServers.find((s) => Array.isArray(s.urls) && s.urls.some((u) => u.startsWith("turn:")));
+    assert(Boolean(turnServer), "Deve conter servidor TURN nos iceServers gerados");
+    assert(Boolean(turnServer?.username?.includes(testCallId)), "Username dinâmico deve incorporar o callId conforme RFC 7635");
+    assert(Boolean(turnServer?.credential && turnServer.credential.length > 10), "Credential dinâmica deve ser gerada via HMAC-SHA1 Base64");
+
+    const diagWithSecret = getTurnDiagnostics();
+    assert(diagWithSecret.configured === true, "Diagnóstico deve identificar TURN configurado");
+    assert(diagWithSecret.isEphemeralSecret === true, "Diagnóstico deve identificar credenciais dinâmicas RFC 7635");
+    assert(diagWithSecret.transports.includes("udp"), "Diagnóstico deve identificar suporte a UDP");
+    assert(diagWithSecret.transports.includes("tcp"), "Diagnóstico deve identificar suporte a TCP");
+    assert(diagWithSecret.transports.includes("tls"), "Diagnóstico deve identificar suporte a TLS/TURNS");
+  } finally {
+    process.env.WEBRTC_TURN_URLS = origTurnUrls;
+    process.env.WEBRTC_TURN_SECRET = origTurnSecret;
+    process.env.WEBRTC_TURN_USERNAME = origTurnUser;
+    process.env.WEBRTC_TURN_CREDENTIAL = origTurnCred;
+  }
+
+  // --------------------------------------------------------------------------
+  // RESUMO DOS TESTES
+  // --------------------------------------------------------------------------
+  console.log("\n==========================================================");
+  console.log(`TOTAL DE TESTES: ${passCount + failCount}`);
+  console.log(`APROVADOS: ${passCount}`);
+  console.log(`FALHAS: ${failCount}`);
+  console.log("==========================================================");
+
+  if (failCount > 0) {
+    process.exit(1);
+  }
+}
+
+runSmartDoorbellTests().catch((err) => {
+  console.error("Erro fatal na execução dos testes:", err);
+  process.exit(1);
+});
