@@ -22,7 +22,10 @@ import {
   AlertTriangle,
   Loader2,
   Copy,
+  Lock,
+  ArrowRight,
 } from "lucide-react";
+import Link from "next/link";
 import { Header } from "@/components/layout/Header";
 import { QRCodeRenderer } from "@/components/qr/QRCodeRenderer";
 import { useQuota } from "@/contexts/QuotaContext";
@@ -33,11 +36,22 @@ import { IncomingCallModal } from "@/components/doorbell/IncomingCallModal";
 import { getAppUrl } from "@/lib/app-url";
 
 export default function DoorbellDashboardPage() {
-  const { requireCreationQuota, refreshQuota } = useQuota();
+  const { requireCreationQuota, refreshQuota, openUpgradeModal, planName } = useQuota();
   const { success, error } = useToast();
 
   const [loading, setLoading] = useState(true);
   const [doorbell, setDoorbell] = useState<any>(null);
+  const [planAccess, setPlanAccess] = useState<{
+    allowed: boolean;
+    planName: string;
+    requiredPlan: string;
+    reason?: string | null;
+  }>({
+    allowed: planName === "PRO" || planName === "BUSINESS",
+    planName,
+    requiredPlan: "PRO",
+    reason: null,
+  });
   const [incomingCall, setIncomingCall] = useState<any>(null);
   const [autoAnswerCall, setAutoAnswerCall] = useState(false);
 
@@ -110,6 +124,9 @@ export default function DoorbellDashboardPage() {
       const res = await fetch("/api/doorbell");
       if (res.ok) {
         const data = await res.json();
+        if (data.planAccess) {
+          setPlanAccess(data.planAccess);
+        }
         if (data.doorbell) {
           setDoorbell(data.doorbell);
           setFormName(data.doorbell.name || "");
@@ -150,8 +167,12 @@ export default function DoorbellDashboardPage() {
     }
   }
 
-  // Criação da Campainha (Consome 1 cota de criação de QR Code)
+  // Criação da Campainha (Exclusiva PRO/BUSINESS; consome 1 criação da cota do plano)
   async function handleCreateDoorbell() {
+    if (!planAccess.allowed) {
+      openUpgradeModal("SMART_DOORBELL");
+      return;
+    }
     if (!requireCreationQuota()) return;
 
     try {
@@ -170,6 +191,10 @@ export default function DoorbellDashboardPage() {
 
       const data = await res.json();
       if (!res.ok) {
+        if (data.code === "UPGRADE_REQUIRED") {
+          openUpgradeModal("SMART_DOORBELL");
+          return;
+        }
         throw new Error(data.error || "Erro ao criar campainha.");
       }
 
@@ -300,8 +325,61 @@ export default function DoorbellDashboardPage() {
             <Loader2 className="w-5 h-5 animate-spin text-indigo-500" />
             <span>Carregando sua campainha...</span>
           </div>
+        ) : !doorbell && !planAccess.allowed ? (
+          /* Gate Comercial: Plano FREE não pode criar Campainha Inteligente */
+          <div className="max-w-2xl mx-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-10 shadow-xl space-y-6 text-center">
+            <div className="w-16 h-16 rounded-3xl bg-indigo-600/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center mx-auto shadow-inner">
+              <Lock className="w-8 h-8" />
+            </div>
+
+            <div className="space-y-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-600 dark:text-indigo-300 text-[11px] font-extrabold uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5" />
+                Recurso Exclusivo PRO & BUSINESS
+              </span>
+              <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
+                Campainha Inteligente com Vídeo e Push
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
+                A Campainha Inteligente por QR Code está disponível exclusivamente nos planos pagos <strong>PRO</strong> e <strong>BUSINESS</strong>. Seu plano atual (<strong>{planAccess.planName}</strong>) continua com 1 QR dinâmico comum + 5 QR Codes estáticos ativos.
+              </p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-left space-y-2 text-xs text-slate-600 dark:text-slate-300">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                <span>Chamadas em áudio e vídeo direto do celular do visitante</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                <span>Notificações Push para múltiplos moradores sem custo adicional</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                <span>Horário de silêncio, anti-trote e histórico completo de chamadas</span>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+              <Link
+                href="/settings?tab=plan"
+                className="w-full sm:w-auto py-3.5 px-6 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center gap-2"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Fazer Upgrade para PRO ou BUSINESS</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => openUpgradeModal("SMART_DOORBELL")}
+                className="w-full sm:w-auto py-3 px-5 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors"
+              >
+                Ver detalhes dos planos
+              </button>
+            </div>
+          </div>
         ) : !doorbell ? (
-          /* Tela de Primeiro Acesso: Criar Campainha */
+          /* Tela de Primeiro Acesso: Criar Campainha (PRO / BUSINESS) */
           <div className="max-w-2xl mx-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-10 shadow-xl space-y-6">
             <div className="text-center space-y-3">
               <div className="w-16 h-16 rounded-3xl bg-indigo-600/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center mx-auto shadow-inner">
@@ -356,7 +434,7 @@ export default function DoorbellDashboardPage() {
               </div>
 
               <div className="p-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/40 text-xs text-indigo-700 dark:text-indigo-300">
-                <span className="font-bold">Consumo de Cota:</span> Criar a campainha consome exatamente 1 cota de criação de QR Code. O cadastro de moradores e chamadas não consomem novas cotas.
+                <span className="font-bold">Plano PRO &amp; BUSINESS:</span> Criar a campainha consome 1 criação da cota mensal do seu plano pago (até 15/mês no PRO ou ilimitado no BUSINESS). O cadastro de moradores e chamadas não consomem novas cotas.
               </div>
 
               <button
@@ -370,8 +448,38 @@ export default function DoorbellDashboardPage() {
             </div>
           </div>
         ) : (
-          /* Painel de Gestão da Campainha Ativa */
+          /* Painel de Gestão da Campainha Ativa (ou Pausada por Downgrade/Vencimento) */
           <div className="space-y-6">
+            {!planAccess.allowed && (
+              <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/60 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                        Chamadas Pausadas • Plano {planAccess.planName}
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Campainha bloqueada para novas chamadas públicas
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                      A Campainha Inteligente é exclusiva dos planos pagos <strong>PRO</strong> e <strong>BUSINESS</strong>. Suas configurações, QR Code da entrada, moradores e histórico foram preservados sem exclusão. Ao renovar ou assinar PRO/BUSINESS, as chamadas voltam a funcionar automaticamente sem precisar recriar.
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  href="/settings?tab=plan"
+                  className="shrink-0 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-600/20 transition-all flex items-center justify-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Reativar no PRO / BUSINESS</span>
+                </Link>
+              </div>
+            )}
+
             {/* Banner PWA para Dispositivos Móveis / iPhone */}
             <PwaInstallBanner />
 
@@ -389,12 +497,16 @@ export default function DoorbellDashboardPage() {
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        doorbell.isActive
+                        doorbell.isActive && planAccess.allowed
                           ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                          : "bg-slate-100 dark:bg-slate-800 text-slate-500"
+                          : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
                       }`}
                     >
-                      {doorbell.isActive ? "Operacional" : "Pausada"}
+                      {!planAccess.allowed
+                        ? "Pausada (PRO/BUSINESS)"
+                        : doorbell.isActive
+                          ? "Operacional"
+                          : "Pausada"}
                     </span>
                   </div>
 

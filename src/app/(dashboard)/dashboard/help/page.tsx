@@ -50,6 +50,11 @@ const FAQ_ITEMS: FaqItem[] = [
       "O limite de criação é contado por ciclo de 30 dias: até 5 QR Codes no FREE e até 15 QR Codes no PRO. No plano BUSINESS, a criação é comercialmente ilimitada para o seu negócio. Os QR Codes criados em ciclos anteriores continuam salvos no seu acervo e funcionando normalmente.",
   },
   {
+    question: "Em quais planos a Campainha Inteligente está disponível?",
+    answer:
+      "A Campainha Inteligente (atendimento por vídeo, notificações Push e múltiplos moradores) é exclusiva dos planos pagos PRO e BUSINESS. Contas no plano FREE não podem criar campainhas e, se uma assinatura PRO/BUSINESS vencer ou sofrer downgrade, a campainha já criada tem novas chamadas pausadas sem apagar configurações ou histórico, sendo reativada automaticamente ao renovar.",
+  },
+  {
     question: "Posso cancelar quando quiser?",
     answer:
       "Sim. Nosso modelo comercial é pré-pago por 30 ou 365 dias, sem contratos de fidelidade forçada. Você decide quando renovar sem surpresas de cobranças automáticas indesejadas.",

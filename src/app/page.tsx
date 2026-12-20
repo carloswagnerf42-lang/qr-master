@@ -85,7 +85,7 @@ export default async function HomePage() {
             "price": "19.90",
             "priceCurrency": "BRL",
             "description":
-              "Até 15 novos QR Codes por mês (dinâmicos ou estáticos), scans ilimitados, analytics completo, Campanhas, logotipo e exportação PNG, SVG e PDF.",
+              "Até 15 novos QR Codes por mês (dinâmicos ou estáticos), scans ilimitados, analytics completo, Campanhas, Campainha Inteligente, logotipo e exportação PNG, SVG e PDF.",
           },
           {
             "@type": "Offer",
@@ -93,7 +93,7 @@ export default async function HomePage() {
             "price": "29.90",
             "priceCurrency": "BRL",
             "description":
-              "Criação ilimitada de QR Codes, scans ilimitados, tudo do plano PRO, exportação em lote e suporte prioritário.",
+              "Criação ilimitada de QR Codes, scans ilimitados, tudo do plano PRO (incluindo Campainha Inteligente), exportação em lote e suporte prioritário.",
           },
         ],
       },
@@ -158,7 +158,7 @@ export default async function HomePage() {
               Comece grátis, sem cartão • 1 QR dinâmico + 5 estáticos • Scans ilimitados
             </p>
             <p className="text-xs text-slate-400">
-              Precisa de mais dinâmicos, logotipo central ou exportação SVG/PDF? Planos pagos a partir de R$ 19,90/mês.
+              Precisa de mais dinâmicos, logotipo central, exportação SVG/PDF ou Campainha Inteligente? Planos pagos PRO e BUSINESS a partir de R$ 19,90/mês.
             </p>
           </div>
 

@@ -23,9 +23,14 @@ import { buildVapidAuthorizationHeader, encryptWebPushPayload } from "../src/lib
 import { validatePushSubscriptionInput } from "../src/lib/doorbell/push-validation";
 import { evaluateDoorbellPublicAvailability } from "../src/lib/doorbell/commercial";
 import { hashDoorbellSessionToken } from "../src/lib/doorbell/session-token";
-import { checkQrCreationAllowance } from "../src/lib/permissions";
+import {
+  checkQrCreationAllowance,
+  checkPermission,
+  resolveActiveFreeDynamicQrId,
+} from "../src/lib/permissions";
 import { checkRateLimit, checkRateLimitLocal, hashIpForRateLimit, resetRateLimit } from "../src/lib/rate-limit";
 import { createAuthenticatedSessionToken, setSessionStoreForTesting, SessionStoreAdapter } from "../src/lib/auth";
+import { GET as doorbellGet, POST as doorbellPost } from "../src/app/api/doorbell/route";
 import { POST as endCallPost } from "../src/app/api/doorbell/calls/[callId]/end/route";
 import { POST as devicesPost } from "../src/app/api/doorbell/devices/route";
 import { POST as signalPost } from "../src/app/api/doorbell/calls/[callId]/signal/route";
@@ -636,14 +641,50 @@ async function runSmartDoorbellTests() {
   }
 
   // --------------------------------------------------------------------------
-  // 13. Regras Comerciais da Campainha (FREE, PRO, Downgrade, Expirado, Pausado)
+  // 13. Regras Comerciais da Campainha (Exclusiva PRO/BUSINESS; FREE bloqueado)
   // --------------------------------------------------------------------------
-  console.log("\n▶ 13. Testando Regras Comerciais da Campainha (FREE, PRO, Downgrade e Vencido):");
-  const freeFirstDynamic = checkQrCreationAllowance(
+  console.log("\n▶ 13. Testando Regras Comerciais da Campainha (FREE, PRO, BUSINESS, Downgrade, Vencido e Reativação):");
+
+  const freePlanDef = {
+    name: "FREE",
+    maxQRCodes: 5,
+    maxDynamicQRs: 1,
+    dynamicQRs: true,
+    analytics: true,
+    exportSvg: false,
+    exportPdf: false,
+    customLogo: false,
+    campaigns: false,
+  };
+  const proPlanDef = {
+    name: "PRO",
+    maxQRCodes: 15,
+    maxDynamicQRs: null,
+    dynamicQRs: true,
+    analytics: true,
+    exportSvg: true,
+    exportPdf: true,
+    customLogo: true,
+    campaigns: true,
+  };
+  const businessPlanDef = {
+    name: "BUSINESS",
+    maxQRCodes: 999999,
+    maxDynamicQRs: null,
+    dynamicQRs: true,
+    analytics: true,
+    exportSvg: true,
+    exportPdf: true,
+    customLogo: true,
+    campaigns: true,
+  };
+
+  // 13.1 Vaga dinâmica comum do FREE NÃO é afetada (1 QR dinâmico comum continua permitido no FREE)
+  const freeCommonDynamicAllowed = checkQrCreationAllowance(
     {
       id: "u_free_0",
       role: "USER",
-      plan: { name: "FREE", maxQRCodes: 5, maxDynamicQRs: 1, dynamicQRs: true, analytics: true, exportSvg: false, exportPdf: false, customLogo: false, campaigns: false },
+      plan: freePlanDef,
       qrCodeCount: 0,
       activeStaticCount: 0,
       activeDynamicCount: 0,
@@ -652,13 +693,13 @@ async function runSmartDoorbellTests() {
     },
     true
   );
-  assert(freeFirstDynamic.allowed === true, "FREE sem QR dinâmico ativo deve poder criar a Campainha (1 vaga dinâmica)");
+  assert(freeCommonDynamicAllowed.allowed === true, "FREE sem QR dinâmico comum ativo mantém a 1ª vaga dinâmica comum");
 
   const freeSecondDynamic = checkQrCreationAllowance(
     {
       id: "u_free_1",
       role: "USER",
-      plan: { name: "FREE", maxQRCodes: 5, maxDynamicQRs: 1, dynamicQRs: true, analytics: true, exportSvg: false, exportPdf: false, customLogo: false, campaigns: false },
+      plan: freePlanDef,
       qrCodeCount: 0,
       activeStaticCount: 0,
       activeDynamicCount: 1,
@@ -667,13 +708,79 @@ async function runSmartDoorbellTests() {
     },
     true
   );
-  assert(freeSecondDynamic.allowed === false && freeSecondDynamic.code === "LIMIT_REACHED", "FREE com 1 QR dinâmico ativo deve bloquear criação da Campainha (LIMIT_REACHED)");
+  assert(freeSecondDynamic.allowed === false && freeSecondDynamic.code === "LIMIT_REACHED", "FREE com 1 QR dinâmico comum ativo bloqueia criação do 2º dinâmico (LIMIT_REACHED)");
 
+  // resolveActiveFreeDynamicQrId exclui QR codes type: 'doorbell' para campainha pausada não roubar vaga FREE comum
+  const origQrFindMany = (prisma.qRCode as any).findMany;
+  try {
+    let capturedWhere: any = null;
+    (prisma.qRCode as any).findMany = async (args: any) => {
+      capturedWhere = args?.where;
+      return [{ id: "qr_comum_1", status: "ACTIVE", createdAt: new Date("2026-01-01T00:00:00Z") }];
+    };
+    const resolvedSlot = await resolveActiveFreeDynamicQrId("u_free_slot", "qr_campainha_pausada");
+    assert(
+      capturedWhere?.type?.not === "doorbell" && resolvedSlot === "qr_comum_1",
+      "resolveActiveFreeDynamicQrId exclui type 'doorbell' para que campainha pausada não tome a vaga dinâmica comum do FREE"
+    );
+  } finally {
+    (prisma.qRCode as any).findMany = origQrFindMany;
+  }
+
+  // 13.2 Permissão smart_doorbell por plano (FREE bloqueado; PRO/BUSINESS liberados; vencido bloqueado)
+  assert(
+    checkPermission(
+      { id: "u_free", role: "USER", plan: freePlanDef, qrCodeCount: 0, subscription: null },
+      "smart_doorbell"
+    ).allowed === false,
+    "checkPermission('smart_doorbell') deve bloquear plano FREE"
+  );
+  assert(
+    checkPermission(
+      {
+        id: "u_pro",
+        role: "USER",
+        plan: proPlanDef,
+        qrCodeCount: 4,
+        subscription: { status: "ACTIVE", currentPeriodEnd: new Date(Date.now() + 86400000) },
+      },
+      "smart_doorbell"
+    ).allowed === true,
+    "checkPermission('smart_doorbell') deve liberar PRO ativo"
+  );
+  assert(
+    checkPermission(
+      {
+        id: "u_biz",
+        role: "USER",
+        plan: businessPlanDef,
+        qrCodeCount: 50,
+        subscription: { status: "ACTIVE", currentPeriodEnd: new Date(Date.now() + 86400000) },
+      },
+      "smart_doorbell"
+    ).allowed === true,
+    "checkPermission('smart_doorbell') deve liberar BUSINESS ativo"
+  );
+  assert(
+    checkPermission(
+      {
+        id: "u_exp_perm",
+        role: "USER",
+        plan: proPlanDef,
+        qrCodeCount: 0,
+        subscription: { status: "ACTIVE", currentPeriodEnd: new Date(Date.now() - 86400000) },
+      },
+      "smart_doorbell"
+    ).allowed === false,
+    "checkPermission('smart_doorbell') deve bloquear assinatura PRO vencida"
+  );
+
+  // Cota PRO dentro do limite continua válida (15/mês)
   const proWithinQuota = checkQrCreationAllowance(
     {
       id: "u_pro_1",
       role: "USER",
-      plan: { name: "PRO", maxQRCodes: 15, dynamicQRs: true, analytics: true, exportSvg: true, exportPdf: true, customLogo: true, campaigns: true },
+      plan: proPlanDef,
       qrCodeCount: 4,
       currentMonthLimit: 15,
     },
@@ -681,47 +788,418 @@ async function runSmartDoorbellTests() {
   );
   assert(proWithinQuota.allowed === true, "PRO com 4/15 criações no mês deve poder criar Campainha");
 
+  // 13.3 Testes reais dos Route Handlers GET/POST /api/doorbell para FREE, PRO e BUSINESS
+  const origAuthSecDoorbell = process.env.AUTH_SECRET;
+  const origUserFindUnique = (prisma.user as any).findUnique;
+  const origQrCount = (prisma.qRCode as any).count;
+  const origUsageCount = (prisma.qRCodeCreationUsage as any).count;
+  const origPlanFindUnique = (prisma.plan as any).findUnique;
+  const origDoorbellFindFirst = (prisma.doorbell as any).findFirst;
+  const origTx = (prisma as any).$transaction;
+
+  try {
+    process.env.AUTH_SECRET = "doorbell-commercial-test-secret-0123456789abcdef";
+    let currentMockPlan: "FREE" | "PRO" | "BUSINESS" | "EXPIRED" = "FREE";
+    let currentMonthCreatedCount = 0;
+    let preservedDoorbellInDb: any = null;
+
+    const commSessions = new Map<string, any>();
+    const commSessionStore: SessionStoreAdapter = {
+      async create(d) {
+        const r = { ...d, userExists: true };
+        commSessions.set(d.id, r);
+        return r;
+      },
+      async findUnique(id) {
+        return commSessions.get(id) || null;
+      },
+      async revokeById() {
+        return true;
+      },
+      async revokeAllForUser() {
+        return 0;
+      },
+    };
+    setSessionStoreForTesting(commSessionStore);
+    const { token: authCookieToken } = await createAuthenticatedSessionToken(
+      { id: "u_comm_test", name: "Morador Teste", email: "morador@teste.com", role: "USER" },
+      undefined,
+      commSessionStore
+    );
+
+    (prisma.plan as any).findUnique = async ({ where }: any) => {
+      if (where?.name === "FREE") return freePlanDef;
+      return null;
+    };
+    (prisma.qRCode as any).count = async () => 0;
+    (prisma.qRCodeCreationUsage as any).count = async () => currentMonthCreatedCount;
+    (prisma.doorbell as any).findFirst = async () => preservedDoorbellInDb;
+    (prisma.user as any).findUnique = async () => {
+      if (currentMockPlan === "FREE") {
+        return {
+          id: "u_comm_test",
+          role: "USER",
+          planId: "plan_free",
+          freeDynamicQrId: null,
+          createdAt: new Date("2026-01-01T00:00:00Z"),
+          plan: freePlanDef,
+          subscription: null,
+          _count: { qrCodes: 0 },
+        };
+      }
+      if (currentMockPlan === "EXPIRED") {
+        return {
+          id: "u_comm_test",
+          role: "USER",
+          planId: "plan_pro",
+          freeDynamicQrId: null,
+          createdAt: new Date("2026-01-01T00:00:00Z"),
+          plan: proPlanDef,
+          subscription: {
+            id: "sub_exp",
+            status: "ACTIVE",
+            planId: "plan_pro",
+            plan: proPlanDef,
+            currentPeriodStart: new Date(Date.now() - 40 * 86400000),
+            currentPeriodEnd: new Date(Date.now() - 86400000),
+          },
+          _count: { qrCodes: 1 },
+        };
+      }
+      const selectedPlan = currentMockPlan === "BUSINESS" ? businessPlanDef : proPlanDef;
+      return {
+        id: "u_comm_test",
+        role: "USER",
+        planId: selectedPlan === businessPlanDef ? "plan_biz" : "plan_pro",
+        freeDynamicQrId: null,
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+        plan: selectedPlan,
+        subscription: {
+          id: "sub_active",
+          status: "ACTIVE",
+          planId: selectedPlan === businessPlanDef ? "plan_biz" : "plan_pro",
+          plan: selectedPlan,
+          currentPeriodStart: new Date(Date.now() - 5 * 86400000),
+          currentPeriodEnd: new Date(Date.now() + 25 * 86400000),
+        },
+        _count: { qrCodes: currentMonthCreatedCount },
+      };
+    };
+
+    (prisma as any).$transaction = async (fn: any) => {
+      const txMock = {
+        $executeRaw: async () => 1,
+        qRCode: {
+          findFirst: async () => null,
+          findUnique: async () => null,
+          create: async ({ data }: any) => ({ id: "qr_db_created_1", ...data }),
+        },
+        qRCodeCreationUsage: {
+          count: async () => currentMonthCreatedCount,
+          create: async () => {
+            currentMonthCreatedCount += 1;
+            return { id: `usage_${currentMonthCreatedCount}` };
+          },
+        },
+        doorbell: {
+          create: async ({ data }: any) => {
+            preservedDoorbellInDb = {
+              id: "db_created_1",
+              userId: data.userId,
+              name: data.name,
+              slug: data.slug,
+              entrance: data.entrance,
+              welcomeMessage: data.welcomeMessage,
+              isActive: true,
+              qrCodeId: data.qrCodeId,
+              qrCode: { id: data.qrCodeId, shortCode: "abc123", destination: `/doorbell/${data.slug}`, status: "ACTIVE", deletedAt: null },
+              residents: [{ id: "res_owner", userId: data.userId, email: "morador@teste.com", role: "OWNER" }],
+              calls: [],
+            };
+            return preservedDoorbellInDb;
+          },
+        },
+      };
+      return fn(txMock);
+    };
+
+    // FREE tenta criar campainha -> 403 UPGRADE_REQUIRED
+    currentMockPlan = "FREE";
+    const freeGetRes = await doorbellGet(
+      new NextRequest("http://localhost:3000/api/doorbell", {
+        headers: { cookie: `qrmaster_session=${authCookieToken}` },
+      })
+    );
+    const freeGetJson = await freeGetRes.json();
+    assert(
+      freeGetRes.status === 200 && freeGetJson.planAccess?.allowed === false && freeGetJson.planAccess?.planName === "FREE",
+      "GET /api/doorbell informa planAccess.allowed=false para conta FREE"
+    );
+
+    const freePostRes = await doorbellPost(
+      new NextRequest("http://localhost:3000/api/doorbell", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: `qrmaster_session=${authCookieToken}` },
+        body: JSON.stringify({ name: "Casa Free", entrance: "Portão" }),
+      })
+    );
+    const freePostJson = await freePostRes.json();
+    assert(
+      freePostRes.status === 403 && freePostJson.code === "UPGRADE_REQUIRED" && preservedDoorbellInDb === null,
+      "POST /api/doorbell deve bloquear conta FREE (403 UPGRADE_REQUIRED) sem criar registros"
+    );
+
+    // PRO cria campainha -> 201 Created e consome 1 criação mensal
+    currentMockPlan = "PRO";
+    currentMonthCreatedCount = 4;
+    const proPostRes = await doorbellPost(
+      new NextRequest("http://localhost:3000/api/doorbell", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: `qrmaster_session=${authCookieToken}` },
+        body: JSON.stringify({ name: "Casa PRO", entrance: "Portão Social" }),
+      })
+    );
+    assert(
+      proPostRes.status === 201 && preservedDoorbellInDb !== null && currentMonthCreatedCount === 5,
+      "POST /api/doorbell deve permitir PRO ativo (201 Created) e registrar 1 uso no ledger"
+    );
+
+    // PRO no limite mensal 15/15 é bloqueado por LIMIT_REACHED
+    currentMonthCreatedCount = 15;
+    const proAtLimitRes = await doorbellPost(
+      new NextRequest("http://localhost:3000/api/doorbell", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: `qrmaster_session=${authCookieToken}` },
+        body: JSON.stringify({ name: "Casa PRO Extra", entrance: "Portão 2" }),
+      })
+    );
+    const proAtLimitJson = await proAtLimitRes.json();
+    assert(
+      proAtLimitRes.status === 403 && proAtLimitJson.code === "LIMIT_REACHED",
+      "POST /api/doorbell respeita cota de 15 criações/mês do plano PRO (403 LIMIT_REACHED)"
+    );
+
+    // BUSINESS ativo cria sem limite mensal (ex: após 50 criações)
+    currentMockPlan = "BUSINESS";
+    currentMonthCreatedCount = 50;
+    const bizPostRes = await doorbellPost(
+      new NextRequest("http://localhost:3000/api/doorbell", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: `qrmaster_session=${authCookieToken}` },
+        body: JSON.stringify({ name: "Empresa BUSINESS", entrance: "Recepção" }),
+      })
+    );
+    assert(
+      bizPostRes.status === 201,
+      "POST /api/doorbell deve permitir BUSINESS ativo mesmo acima de 15 criações (201 Created)"
+    );
+
+    // Downgrade/Expiração preserva campainha no GET /api/doorbell com planAccess.allowed = false
+    currentMockPlan = "FREE";
+    const downgradedGetRes = await doorbellGet(
+      new NextRequest("http://localhost:3000/api/doorbell", {
+        headers: { cookie: `qrmaster_session=${authCookieToken}` },
+      })
+    );
+    const downgradedGetJson = await downgradedGetRes.json();
+    assert(
+      downgradedGetRes.status === 200 &&
+        downgradedGetJson.doorbell?.id === preservedDoorbellInDb.id &&
+        downgradedGetJson.planAccess?.allowed === false,
+      "Após downgrade para FREE, GET /api/doorbell preserva dados da campainha e sinaliza planAccess.allowed=false"
+    );
+
+    currentMockPlan = "PRO";
+    const reactivatedGetRes = await doorbellGet(
+      new NextRequest("http://localhost:3000/api/doorbell", {
+        headers: { cookie: `qrmaster_session=${authCookieToken}` },
+      })
+    );
+    const reactivatedGetJson = await reactivatedGetRes.json();
+    assert(
+      reactivatedGetRes.status === 200 &&
+        reactivatedGetJson.doorbell?.id === preservedDoorbellInDb.id &&
+        reactivatedGetJson.planAccess?.allowed === true,
+      "Ao voltar para PRO, GET /api/doorbell reativa acesso sem recriar campainha"
+    );
+  } finally {
+    setSessionStoreForTesting(null);
+    process.env.AUTH_SECRET = origAuthSecDoorbell;
+    (prisma.user as any).findUnique = origUserFindUnique;
+    (prisma.qRCode as any).count = origQrCount;
+    (prisma.qRCodeCreationUsage as any).count = origUsageCount;
+    (prisma.plan as any).findUnique = origPlanFindUnique;
+    (prisma.doorbell as any).findFirst = origDoorbellFindFirst;
+    (prisma as any).$transaction = origTx;
+  }
+
+  // 13.4 Disponibilidade Pública e Ciclo de Vida (FREE existente, PRO, BUSINESS, Downgrade, Vencido, Reativação)
   const pausedQrAvail = await evaluateDoorbellPublicAvailability({
     id: "db_paused",
     isActive: true,
     qrCode: { id: "qr_p", status: "PAUSED", deletedAt: null },
-    user: { id: "u1", role: "USER", freeDynamicQrId: "qr_p", plan: { name: "PRO" }, subscription: null },
+    user: {
+      id: "u1",
+      role: "USER",
+      freeDynamicQrId: "qr_p",
+      plan: { name: "PRO" },
+      subscription: { status: "ACTIVE", currentPeriodEnd: new Date(Date.now() + 86400000), plan: { name: "PRO" } },
+    },
   });
   assert(!pausedQrAvail.allowed && pausedQrAvail.status === 403, "Campainha com QR Code pausado deve bloquear chamada (403)");
 
-  const expiredExtraAvail = await evaluateDoorbellPublicAvailability(
-    {
-      id: "db_exp",
-      isActive: true,
-      qrCode: { id: "qr_campainha", status: "ACTIVE", deletedAt: null },
-      user: {
-        id: "u_exp",
-        role: "USER",
-        freeDynamicQrId: "qr_outro_dinamico",
-        plan: { name: "PRO" },
-        subscription: { status: "ACTIVE", currentPeriodEnd: new Date(Date.now() - 86400000), plan: { name: "PRO" } },
-      },
+  // Campainha FREE já criada (mesmo apontada em freeDynamicQrId) deve ser bloqueada
+  const existingFreeDoorbellAvail = await evaluateDoorbellPublicAvailability({
+    id: "db_free_existing",
+    isActive: true,
+    qrCode: { id: "qr_free_campainha", status: "ACTIVE", deletedAt: null },
+    user: {
+      id: "u_free_existing",
+      role: "USER",
+      freeDynamicQrId: "qr_free_campainha",
+      plan: { name: "FREE" },
+      subscription: null,
     },
-    async (_uid, pref) => pref
+  });
+  assert(
+    !existingFreeDoorbellAvail.allowed && existingFreeDoorbellAvail.status === 403,
+    "Campainha FREE já criada (mesmo vinculada a freeDynamicQrId) deve ter chamadas bloqueadas (403)"
   );
-  assert(!expiredExtraAvail.allowed && expiredExtraAvail.status === 403, "Plano vencido/downgrade fora da vaga freeDynamicQrId deve bloquear campainha (403)");
 
-  const expiredPrimarySlotAvail = await evaluateDoorbellPublicAvailability(
-    {
-      id: "db_exp_ok",
-      isActive: true,
-      qrCode: { id: "qr_campainha", status: "ACTIVE", deletedAt: null },
-      user: {
-        id: "u_exp",
-        role: "USER",
-        freeDynamicQrId: "qr_campainha",
-        plan: { name: "FREE" },
-        subscription: { status: "CANCELED", currentPeriodEnd: new Date(Date.now() - 86400000), plan: { name: "PRO" } },
-      },
+  // PRO e BUSINESS ativos liberados
+  const proActiveAvail = await evaluateDoorbellPublicAvailability({
+    id: "db_pro_ok",
+    isActive: true,
+    qrCode: { id: "qr_pro_camp", status: "ACTIVE", deletedAt: null },
+    user: {
+      id: "u_pro_ok",
+      role: "USER",
+      plan: { name: "PRO" },
+      subscription: { status: "ACTIVE", currentPeriodEnd: new Date(Date.now() + 86400000), plan: { name: "PRO" } },
     },
-    async (_uid, pref) => pref
-  );
-  assert(expiredPrimarySlotAvail.allowed === true, "Campainha escolhida como vaga freeDynamicQrId continua ativa após downgrade/expiração");
+  });
+  assert(proActiveAvail.allowed === true && proActiveAvail.status === 200, "Campainha com assinatura PRO ativa permite chamadas (200)");
+
+  const businessActiveAvail = await evaluateDoorbellPublicAvailability({
+    id: "db_biz_ok",
+    isActive: true,
+    qrCode: { id: "qr_biz_camp", status: "ACTIVE", deletedAt: null },
+    user: {
+      id: "u_biz_ok",
+      role: "USER",
+      plan: { name: "BUSINESS" },
+      subscription: { status: "ACTIVE", currentPeriodEnd: new Date(Date.now() + 86400000), plan: { name: "BUSINESS" } },
+    },
+  });
+  assert(businessActiveAvail.allowed === true && businessActiveAvail.status === 200, "Campainha com assinatura BUSINESS ativa permite chamadas (200)");
+
+  // Vencido -> bloqueia (403)
+  const expiredExtraAvail = await evaluateDoorbellPublicAvailability({
+    id: "db_exp",
+    isActive: true,
+    qrCode: { id: "qr_campainha", status: "ACTIVE", deletedAt: null },
+    user: {
+      id: "u_exp",
+      role: "USER",
+      freeDynamicQrId: "qr_outro_dinamico",
+      plan: { name: "PRO" },
+      subscription: { status: "ACTIVE", currentPeriodEnd: new Date(Date.now() - 86400000), plan: { name: "PRO" } },
+    },
+  });
+  assert(!expiredExtraAvail.allowed && expiredExtraAvail.status === 403, "Plano PRO vencido deve bloquear campainha (403)");
+
+  // Downgrade para FREE -> pausa chamadas no registro existente; Reativação para PRO/BUSINESS -> reativa o mesmo registro
+  const lifecycleDoorbell = {
+    id: "db_lifecycle_1",
+    slug: "campainha-ciclo-vida",
+    name: "Residência Ciclo",
+    entrance: "Portão Principal",
+    welcomeMessage: "Olá",
+    isActive: true,
+    quietHoursStart: null,
+    quietHoursEnd: null,
+    qrCode: { id: "qr_campainha", status: "ACTIVE", deletedAt: null },
+    user: {
+      id: "u_exp",
+      role: "USER",
+      freeDynamicQrId: "qr_campainha",
+      plan: { name: "FREE" },
+      subscription: { status: "CANCELED", currentPeriodEnd: new Date(Date.now() - 86400000), plan: { name: "PRO" } },
+    },
+    residents: [],
+  };
+
+  const downgradedSlotAvail = await evaluateDoorbellPublicAvailability(lifecycleDoorbell);
+  assert(!downgradedSlotAvail.allowed && downgradedSlotAvail.status === 403, "Downgrade para FREE pausa chamadas da campainha existente (403), mesmo com freeDynamicQrId");
+
+  // Testa rotas públicas reais durante o downgrade (GET retorna isActive: false e POST /call retorna 403 sem criar chamada)
+  const origDoorbellFindLifecycle = (prisma.doorbell as any).findUnique;
+  const origCallCreateLifecycle = (prisma.doorbellCall as any).create;
+  let callsCreatedDuringBlock = 0;
+  try {
+    (prisma.doorbell as any).findUnique = async () => lifecycleDoorbell;
+    (prisma.doorbellCall as any).create = async () => {
+      callsCreatedDuringBlock++;
+      return { id: "should_not_exist" };
+    };
+
+    const downPubGet = await publicDoorbellGet(
+      new NextRequest("http://localhost:3000/api/doorbell/public/campainha-ciclo-vida"),
+      { params: Promise.resolve({ slug: "campainha-ciclo-vida" }) }
+    );
+    const downPubGetJson = await downPubGet.json();
+    assert(
+      downPubGet.status === 200 &&
+        downPubGetJson.doorbell?.id === "db_lifecycle_1" &&
+        downPubGetJson.doorbell?.isActive === false,
+      "GET /api/doorbell/public/[slug] em conta FREE/downgrade mantém registro preservado com isActive: false"
+    );
+
+    await resetRateLimit("127.0.0.1", "doorbell-call");
+    const downCallPost = await publicCallPost(
+      new NextRequest("http://localhost:3000/api/doorbell/public/campainha-ciclo-vida/call", { method: "POST" }),
+      { params: Promise.resolve({ slug: "campainha-ciclo-vida" }) }
+    );
+    assert(
+      downCallPost.status === 403 && callsCreatedDuringBlock === 0,
+      "POST /api/doorbell/public/[slug]/call rejeita chamada de campainha FREE/downgrade com HTTP 403 sem gravar chamada"
+    );
+
+    // Reativação sem recriar: assinatura volta a PRO ou BUSINESS ativo no mesmo registro
+    lifecycleDoorbell.user.plan = { name: "PRO" };
+    lifecycleDoorbell.user.subscription = {
+      status: "ACTIVE",
+      currentPeriodEnd: new Date(Date.now() + 30 * 86400000),
+      plan: { name: "PRO" },
+    };
+    const reactivatedProAvail = await evaluateDoorbellPublicAvailability(lifecycleDoorbell);
+    const reactivatedPubGet = await publicDoorbellGet(
+      new NextRequest("http://localhost:3000/api/doorbell/public/campainha-ciclo-vida"),
+      { params: Promise.resolve({ slug: "campainha-ciclo-vida" }) }
+    );
+    const reactivatedPubJson = await reactivatedPubGet.json();
+    assert(
+      reactivatedProAvail.allowed === true &&
+        reactivatedPubGet.status === 200 &&
+        reactivatedPubJson.doorbell?.isActive === true,
+      "Reativação para PRO reabilita chamadas públicas da mesma campainha automaticamente sem recriar"
+    );
+
+    lifecycleDoorbell.user.plan = { name: "BUSINESS" };
+    lifecycleDoorbell.user.subscription = {
+      status: "ACTIVE",
+      currentPeriodEnd: new Date(Date.now() + 30 * 86400000),
+      plan: { name: "BUSINESS" },
+    };
+    const reactivatedBizAvail = await evaluateDoorbellPublicAvailability(lifecycleDoorbell);
+    assert(
+      reactivatedBizAvail.allowed === true,
+      "Reativação/Upgrade para BUSINESS mantém campainha operacional automaticamente"
+    );
+  } finally {
+    (prisma.doorbell as any).findUnique = origDoorbellFindLifecycle;
+    (prisma.doorbellCall as any).create = origCallCreateLifecycle;
+  }
 
   // Exclusão permanente do QR vinculado (qrCode: null) libera vaga FREE e bloqueia campainha pelo slug
   const orphanedQrAvail = await evaluateDoorbellPublicAvailability({
@@ -773,12 +1251,12 @@ async function runSmartDoorbellTests() {
     (prisma.doorbell as any).findUnique = origDoorbellFindPub;
   }
 
-  // Após exclusão permanente do QR antigo, usuário FREE recupera a 1ª vaga dinâmica para criar nova campainha
-  const freeRecreatedAfterDelete = checkQrCreationAllowance(
+  // Após exclusão permanente do QR antigo, usuário FREE mantém vaga para criar QR dinâmico comum (mas não Campainha)
+  const freeCommonAfterDelete = checkQrCreationAllowance(
     {
       id: "u_free_orphan",
       role: "USER",
-      plan: { name: "FREE", maxQRCodes: 5, maxDynamicQRs: 1, dynamicQRs: true, analytics: true, exportSvg: false, exportPdf: false, customLogo: false, campaigns: false },
+      plan: freePlanDef,
       qrCodeCount: 0,
       activeStaticCount: 0,
       activeDynamicCount: 0,
@@ -787,7 +1265,10 @@ async function runSmartDoorbellTests() {
     },
     true
   );
-  assert(freeRecreatedAfterDelete.allowed === true, "Usuário FREE após exclusão permanente do QR antigo pode criar nova campainha sem manter a antiga acessível");
+  assert(
+    freeCommonAfterDelete.allowed === true,
+    "Usuário FREE após exclusão permanente mantém a 1ª vaga de QR dinâmico comum (Campainha segue restrita a PRO/BUSINESS)"
+  );
 
   // --------------------------------------------------------------------------
   // 14. Limites de Sinalização, Expiração e Fail-Closed Produção

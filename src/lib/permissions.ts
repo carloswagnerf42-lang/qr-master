@@ -8,7 +8,8 @@ export type PermissionAction =
   | "export_svg"
   | "export_pdf"
   | "custom_logo"
-  | "campaigns";
+  | "campaigns"
+  | "smart_doorbell";
 
 export interface PlanDetails {
   id?: string;
@@ -289,6 +290,7 @@ export async function resolveActiveFreeDynamicQrId(
       userId,
       isDynamic: true,
       deletedAt: null,
+      type: { not: "doorbell" },
     },
     select: {
       id: true,
@@ -372,7 +374,14 @@ export async function getUserPlanAndUsage(userId: string): Promise<UserPlanConte
   const totalQrCodeCount = user._count.qrCodes;
   const [activeStaticCount, activeDynamicCount] = await Promise.all([
     prisma.qRCode.count({ where: { userId, isDynamic: false, deletedAt: null } }),
-    prisma.qRCode.count({ where: { userId, isDynamic: true, deletedAt: null } }),
+    prisma.qRCode.count({
+      where: {
+        userId,
+        isDynamic: true,
+        deletedAt: null,
+        type: { not: "doorbell" },
+      },
+    }),
   ]);
 
   const { isYearly, currentMonthStart, currentMonthEnd } = calculateUserMonthlyQuotaWindow(
@@ -695,6 +704,26 @@ export function checkPermission(
         return {
           allowed: false,
           reason: `O gerenciamento de campanhas promocionais e agrupamento de links requer o plano PRO ou BUSINESS.`,
+          code: "UPGRADE_REQUIRED",
+          requiredPlan: "PRO",
+        };
+      }
+      return { allowed: true };
+    }
+
+    case "smart_doorbell": {
+      const hasPaidSubscription =
+        user.subscription === undefined
+          ? true
+          : isSubscriptionActive(user.subscription);
+      const isPaidPlan =
+        (plan.name === "PRO" || plan.name === "BUSINESS") && hasPaidSubscription;
+
+      if (!isPaidPlan) {
+        return {
+          allowed: false,
+          reason:
+            "A Campainha Inteligente é um recurso exclusivo dos planos pagos PRO e BUSINESS. Faça upgrade para ativar ou reativar sua campainha.",
           code: "UPGRADE_REQUIRED",
           requiredPlan: "PRO",
         };

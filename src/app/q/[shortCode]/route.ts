@@ -257,8 +257,19 @@ export async function GET(
           (!subPlanName && qr.user.plan?.name !== "FREE"));
 
       if (!hasPaidDynamicAccess) {
+        // Campainha Inteligente é exclusiva PRO/BUSINESS: se o usuário caiu para FREE, pausa sem excluir dados
+        if (qr.type === "doorbell") {
+          return renderStatusPage(
+            403,
+            "QR Code Temporariamente Indisponível",
+            "Este link dinâmico está temporariamente pausado no momento. Caso precise desta informação, entre em contato diretamente com o estabelecimento ou responsável pelo material.",
+            "LINK INDISPONÍVEL",
+            "#f59e0b"
+          );
+        }
+
         // Usuário no plano FREE (nativo ou após vencimento/downgrade):
-        // Apenas 1 QR dinâmico escolhido (ou provisório por mais scans nos últimos 30d / mais antigo) permanece ativo.
+        // Apenas 1 QR dinâmico comum escolhido (ou provisório por mais scans nos últimos 30d / mais antigo) permanece ativo.
         // Os demais dinâmicos pausam de forma neutra sem expor dados do cliente e voltam automaticamente ao reativar.
         const allowedFreeDynamicId = await resolveActiveFreeDynamicQrId(
           qr.user.id,

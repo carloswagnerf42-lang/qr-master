@@ -152,6 +152,11 @@ export function Sidebar({ user }: SidebarProps) {
             >
               <Icon className={`w-4 h-4 ${isActive ? "text-indigo-600 dark:text-indigo-400" : "text-slate-400"}`} />
               <span>{item.name}</span>
+              {item.href === "/doorbell" && (
+                <span className="ml-auto text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 border border-indigo-500/25">
+                  PRO
+                </span>
+              )}
             </Link>
           );
         })}

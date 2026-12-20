@@ -33,13 +33,24 @@ export async function POST(req: NextRequest) {
         isDynamic: true,
         deletedAt: null,
       },
-      select: { id: true, name: true, status: true },
+      select: { id: true, name: true, status: true, type: true },
     });
 
     if (!targetQr) {
       return NextResponse.json(
         { error: "QR Code dinâmico não encontrado ou não pertence à sua conta." },
         { status: 404 }
+      );
+    }
+
+    if (targetQr.type === "doorbell") {
+      return NextResponse.json(
+        {
+          error: "A Campainha Inteligente é exclusiva dos planos PRO e BUSINESS e não pode ocupar a vaga dinâmica do plano FREE.",
+          code: "UPGRADE_REQUIRED",
+          requiredPlan: "PRO",
+        },
+        { status: 403 }
       );
     }
 
