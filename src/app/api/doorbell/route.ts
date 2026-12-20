@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { prisma } from "@/lib/db";
 import { getSession } from "@/lib/auth";
-import { getUserPlanAndUsage, checkQrCreationAllowance } from "@/lib/permissions";
+import {
+  getUserPlanAndUsage,
+  checkQrCreationAllowance,
+  checkPermission,
+} from "@/lib/permissions";
 import { generateUniqueShortCode } from "@/lib/short-code";
 import { getAppUrl } from "@/lib/app-url";
 
@@ -46,7 +50,18 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    return NextResponse.json({ doorbell });
+    const userContext = await getUserPlanAndUsage(session.id);
+    const doorbellPerm = checkPermission(userContext, "smart_doorbell");
+
+    return NextResponse.json({
+      doorbell,
+      planAccess: {
+        allowed: doorbellPerm.allowed,
+        planName: userContext?.plan?.name || "FREE",
+        requiredPlan: doorbellPerm.requiredPlan || "PRO",
+        reason: doorbellPerm.reason || null,
+      },
+    });
   } catch (error) {
     console.error("Erro ao carregar dados da campainha:", error);
     return NextResponse.json({ error: "Erro interno do servidor." }, { status: 500 });
@@ -75,12 +90,25 @@ export async function POST(req: NextRequest) {
     const quietHoursStart = body.quietHoursStart || null;
     const quietHoursEnd = body.quietHoursEnd || null;
 
-    // 1. Validação central de limites e plano do usuário (Consome 1 cota de criação)
+    // 1. Validação comercial: Campainha Inteligente é exclusiva dos planos pagos PRO e BUSINESS
     const userContext = await getUserPlanAndUsage(session.id);
     if (!userContext) {
       return NextResponse.json({ error: "Usuário não encontrado." }, { status: 404 });
     }
 
+    const doorbellPerm = checkPermission(userContext, "smart_doorbell");
+    if (!doorbellPerm.allowed) {
+      return NextResponse.json(
+        {
+          error: doorbellPerm.reason,
+          code: doorbellPerm.code || "UPGRADE_REQUIRED",
+          requiredPlan: doorbellPerm.requiredPlan || "PRO",
+        },
+        { status: 403 }
+      );
+    }
+
+    // 2. Validação de cota do plano pago (PRO = 15 criações/mês; BUSINESS = ilimitado)
     const canCreate = checkQrCreationAllowance(userContext, true);
     if (!canCreate.allowed) {
       return NextResponse.json(
@@ -116,47 +144,27 @@ export async function POST(req: NextRequest) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${session.id}))`;
       } catch {}
 
-      // Re-avaliação estrita da regra comercial (FREE = 1 dinâmico ativo; PRO/BUSINESS = ledger mensal)
-      const isFreePlan = userContext.plan?.name === "FREE";
+      // Re-avaliação estrita da cota mensal no plano pago (PRO = 15/mês; BUSINESS = ilimitado)
       if (userContext.role !== "ADMIN") {
-        if (isFreePlan) {
-          const maxDyn = userContext.maxDynamicQRs ?? userContext.plan?.maxDynamicQRs ?? 1;
-          const activeDynamicCount = await tx.qRCode.count({
-            where: {
-              userId: session.id,
-              deletedAt: null,
-              isDynamic: true,
-            },
-          });
-          if (activeDynamicCount >= maxDyn) {
-            const limitErr: any = new Error(
-              `O plano FREE inclui ${maxDyn} QR Code dinâmico ativo. Exclua o atual para liberar a vaga ou faça upgrade para o plano PRO.`
-            );
-            limitErr.code = "LIMIT_REACHED";
-            limitErr.status = 403;
-            throw limitErr;
-          }
-        } else {
-          const currentMonthStart = userContext.currentMonthStart || new Date();
-          const currentCount = await tx.qRCodeCreationUsage.count({
-            where: {
-              userId: session.id,
-              createdAt: { gte: currentMonthStart },
-            },
-          });
+        const currentMonthStart = userContext.currentMonthStart || new Date();
+        const currentCount = await tx.qRCodeCreationUsage.count({
+          where: {
+            userId: session.id,
+            createdAt: { gte: currentMonthStart },
+          },
+        });
 
-          const effectiveLimit = userContext.currentMonthLimit ?? userContext.plan?.maxQRCodes ?? 15;
-          if (currentCount >= effectiveLimit) {
-            const resetDateStr = userContext.currentMonthEnd
-              ? new Date(userContext.currentMonthEnd).toLocaleDateString("pt-BR")
-              : "o próximo ciclo";
+        const effectiveLimit = userContext.currentMonthLimit ?? userContext.plan?.maxQRCodes ?? 15;
+        if (currentCount >= effectiveLimit) {
+          const resetDateStr = userContext.currentMonthEnd
+            ? new Date(userContext.currentMonthEnd).toLocaleDateString("pt-BR")
+            : "o próximo ciclo";
 
-            const reason = `Você atingiu o limite de ${effectiveLimit} criações do plano ${userContext.plan?.name || "PRO"} neste ciclo. Sua cota renova em ${resetDateStr}.`;
-            const limitErr: any = new Error(reason);
-            limitErr.code = "LIMIT_REACHED";
-            limitErr.status = 403;
-            throw limitErr;
-          }
+          const reason = `Você atingiu o limite de ${effectiveLimit} criações do plano ${userContext.plan?.name || "PRO"} neste ciclo. Sua cota renova em ${resetDateStr}.`;
+          const limitErr: any = new Error(reason);
+          limitErr.code = "LIMIT_REACHED";
+          limitErr.status = 403;
+          throw limitErr;
         }
       }
 
@@ -192,20 +200,7 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      // Vincula a vaga dinâmica gratuita no FREE se ainda não definida
-      if (isFreePlan && userContext.role !== "ADMIN") {
-        await tx.user.updateMany({
-          where: {
-            id: session.id,
-            freeDynamicQrId: null,
-          },
-          data: {
-            freeDynamicQrId: qrCode.id,
-          },
-        });
-      }
-
-      // Registra no ledger de cotas (1 criação consumida)
+      // Registra no ledger de cotas (1 criação consumida no ciclo mensal pago)
       await tx.qRCodeCreationUsage.create({
         data: {
           userId: session.id,

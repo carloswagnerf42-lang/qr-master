@@ -134,6 +134,12 @@ export function PricingAndFaq() {
       business: "✓ Sim",
     },
     {
+      label: "Campainha Inteligente (vídeo + push)",
+      free: "—",
+      pro: "✓ Inclusa",
+      business: "✓ Inclusa",
+    },
+    {
       label: "Logotipo Central Personalizado",
       free: "—",
       pro: "✓ Sim",
@@ -199,7 +205,12 @@ export function PricingAndFaq() {
     {
       question: "O que acontece se eu não renovar?",
       answer:
-        "QR Codes estáticos continuam funcionando normalmente. No downgrade para o plano FREE, você escolhe 1 QR Code dinâmico para continuar ativo como o gratuito; os demais QR dinâmicos pausam o redirecionamento sem expor dados da sua conta e voltam a funcionar automaticamente ao reativar, sem precisar reimprimir.",
+        "QR Codes estáticos continuam funcionando normalmente. No downgrade para o plano FREE, você escolhe 1 QR Code dinâmico comum para continuar ativo como o gratuito; os demais QR dinâmicos pausam o redirecionamento sem expor dados da sua conta e voltam a funcionar automaticamente ao reativar, sem precisar reimprimir. A Campainha Inteligente, exclusiva dos planos PRO e BUSINESS, também pausa novas chamadas em caso de vencimento ou downgrade sem apagar suas configurações e volta automaticamente ao renovar.",
+    },
+    {
+      question: "A Campainha Inteligente está disponível em quais planos?",
+      answer:
+        "A Campainha Inteligente (atendimento por vídeo em tempo real, notificações Push e cadastro de moradores) é exclusiva dos planos pagos PRO e BUSINESS e nunca fica liberada no plano FREE. Em caso de downgrade ou vencimento para o FREE, novas chamadas públicas são pausadas sem apagar dados nem histórico, sendo reativadas automaticamente ao voltar para PRO ou BUSINESS.",
     },
     {
       question: "A cobrança renova automaticamente?",
@@ -334,6 +345,10 @@ export function PricingAndFaq() {
                   </li>
                   <li className="flex items-start gap-2 text-slate-400">
                     <X className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                    <span>Sem Campainha Inteligente</span>
+                  </li>
+                  <li className="flex items-start gap-2 text-slate-400">
+                    <X className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
                     <span>Sem exportação vetorial SVG/PDF</span>
                   </li>
                 </ul>
@@ -408,6 +423,10 @@ export function PricingAndFaq() {
                   </li>
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <span><strong>Campainha Inteligente</strong> com vídeo e Push</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                     <span>Logotipo personalizado no centro do código</span>
                   </li>
                   <li className="flex items-start gap-2">
@@ -471,7 +490,7 @@ export function PricingAndFaq() {
                   </li>
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Tudo do plano PRO (dinâmicos, analytics, logo e Campanhas)</span>
+                    <span>Tudo do plano PRO (dinâmicos, analytics, logo, Campanhas e Campainha Inteligente)</span>
                   </li>
                   <li className="flex items-start gap-2">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -517,7 +536,7 @@ export function PricingAndFaq() {
             </div>
 
             <div className="p-4 rounded-2xl bg-indigo-950/30 border border-indigo-500/20 text-xs text-slate-300 text-center leading-relaxed max-w-4xl mx-auto">
-              O QR dinâmico funciona enquanto o plano estiver ativo. Se o período terminar e não for renovado, o redirecionamento para até a reativação — sem precisar reimprimir (no downgrade para o FREE, você escolhe 1 QR dinâmico para continuar ativo como o gratuito). QR Codes estáticos continuam funcionando.
+              O QR dinâmico funciona enquanto o plano estiver ativo. Se o período terminar e não for renovado, o redirecionamento para até a reativação — sem precisar reimprimir (no downgrade para o FREE, você escolhe 1 QR dinâmico comum para continuar ativo como o gratuito). A Campainha Inteligente é exclusiva dos planos PRO e BUSINESS e pausa chamadas no FREE, reativando automaticamente ao renovar. QR Codes estáticos continuam funcionando.
             </div>
           </div>
         </div>

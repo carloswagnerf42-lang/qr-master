@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   Lock,
   Loader2,
+  Bell,
 } from "lucide-react";
 
 export type UpgradeReason =
@@ -25,6 +26,7 @@ export type UpgradeReason =
   | "PDF_EXPORT"
   | "ANALYTICS"
   | "CAMPAIGNS"
+  | "SMART_DOORBELL"
   | "LIMIT_REACHED";
 
 export interface UpgradeModalProps {
@@ -134,6 +136,20 @@ export const REASON_CONFIG: Record<UpgradeReason, ReasonContent> = {
       "Ideal para empresas, restaurantes e agências",
     ],
     ctaText: "Ver Planos com Campanhas",
+  },
+  SMART_DOORBELL: {
+    badge: "Exclusivo PRO / BUSINESS",
+    badgeColor: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800",
+    icon: Bell,
+    title: "Campainha Inteligente disponível nos planos PRO e BUSINESS",
+    description:
+      "A Campainha Inteligente por QR Code com vídeo em tempo real, notificações Push no celular e múltiplos moradores é exclusiva das assinaturas PRO e BUSINESS.",
+    highlights: [
+      "Atenda visitantes por vídeo e áudio direto do navegador ou PWA",
+      "Alertas Push instantâneos para todos os moradores cadastrados",
+      "Horário de silêncio e proteção anti-trote integrados",
+    ],
+    ctaText: "Fazer Upgrade para PRO ou BUSINESS",
   },
   LIMIT_REACHED: {
     badge: "Limite de Vagas do Plano FREE Atingido",

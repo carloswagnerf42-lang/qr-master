@@ -1,4 +1,4 @@
-import { isSubscriptionActive, resolveActiveFreeDynamicQrId } from "@/lib/permissions";
+import { isSubscriptionActive } from "@/lib/permissions";
 
 export interface DoorbellCommercialRecord {
   id: string;
@@ -11,7 +11,7 @@ export interface DoorbellCommercialRecord {
   user?: {
     id: string;
     role: string;
-    freeDynamicQrId: string | null;
+    freeDynamicQrId?: string | null;
     plan?: { name: string } | null;
     subscription?: {
       status: string;
@@ -32,12 +32,13 @@ export interface DoorbellAvailabilityResult {
  * Avalia se uma Campainha Inteligente pode receber chamadas públicas respeitando:
  * 1. Flag isActive da campainha.
  * 2. QR Code vinculado existente, não excluído e com status ACTIVE (não pausado).
- * 3. Plano/assinatura do proprietário (FREE mantém 1 QR dinâmico ativo via freeDynamicQrId;
- *    planos vencidos/downgrade pausam dinâmicos excedentes de forma neutra sem vazar PII).
+ * 3. Plano/assinatura do proprietário: recurso exclusivo dos planos pagos ativos PRO ou BUSINESS
+ *    (ou ADMIN). Contas FREE, com assinatura vencida ou em downgrade têm as chamadas bloqueadas
+ *    sem apagar dados e são reativadas automaticamente ao contratar/renovar PRO ou BUSINESS.
  */
 export async function evaluateDoorbellPublicAvailability(
   doorbell: DoorbellCommercialRecord,
-  resolveFreeSlot: (userId: string, preferredId: string | null) => Promise<string | null> = resolveActiveFreeDynamicQrId
+  _resolveFreeSlot?: (userId: string, preferredId: string | null) => Promise<string | null>
 ): Promise<DoorbellAvailabilityResult> {
   if (!doorbell.isActive) {
     return {
@@ -64,24 +65,29 @@ export async function evaluateDoorbellPublicAvailability(
   }
 
   const owner = doorbell.user;
-  if (owner && owner.role !== "ADMIN" && doorbell.qrCode) {
+  if (!owner) {
+    return {
+      allowed: false,
+      status: 403,
+      reason: "Esta campainha está temporariamente indisponível no momento.",
+    };
+  }
+
+  if (owner.role !== "ADMIN") {
     const activeSubscription = isSubscriptionActive(owner.subscription);
     const subPlanName = activeSubscription ? owner.subscription?.plan?.name : null;
-    const hasPaidDynamicAccess =
-      activeSubscription &&
-      (subPlanName === "PRO" ||
-        subPlanName === "BUSINESS" ||
-        (!subPlanName && owner.plan?.name !== "FREE"));
+    const effectivePlanName = activeSubscription
+      ? subPlanName || owner.plan?.name || "FREE"
+      : "FREE";
+    const hasPaidDoorbellAccess =
+      effectivePlanName === "PRO" || effectivePlanName === "BUSINESS";
 
-    if (!hasPaidDynamicAccess) {
-      const allowedFreeDynamicId = await resolveFreeSlot(owner.id, owner.freeDynamicQrId);
-      if (doorbell.qrCode.id !== allowedFreeDynamicId) {
-        return {
-          allowed: false,
-          status: 403,
-          reason: "Esta campainha está temporariamente indisponível no plano atual do responsável.",
-        };
-      }
+    if (!hasPaidDoorbellAccess) {
+      return {
+        allowed: false,
+        status: 403,
+        reason: "Esta campainha está temporariamente indisponível no momento.",
+      };
     }
   }
 

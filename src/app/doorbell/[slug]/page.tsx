@@ -415,8 +415,10 @@ export default function VisitorDoorbellPage({ params }: PageProps) {
             ) : !doorbell.isActive ? (
               <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800">
                 <ShieldAlert className="w-10 h-10 text-slate-500 mx-auto mb-3" />
-                <h3 className="font-semibold text-slate-300">Campainha Desativada</h3>
-                <p className="text-xs text-slate-500 mt-1">O morador desativou os chamados temporariamente.</p>
+                <h3 className="font-semibold text-slate-300">Campainha Indisponível</h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Esta campainha está temporariamente indisponível para chamados no momento.
+                </p>
               </div>
             ) : (
               <>
